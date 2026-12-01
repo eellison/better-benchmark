@@ -12,6 +12,7 @@ Nothing here reads graph source text.
 """
 from __future__ import annotations
 
+import ast
 import importlib
 import os
 import sys
@@ -183,7 +184,7 @@ def _resolved_group_size(name: str) -> int | None:
         return None
 
 
-def replay_dependencies(gm: Any) -> dict[str, Any]:
+def replay_dependencies(gm: Any, *, source: str | None = None) -> dict[str, Any]:
     """What ``gm`` needs from the replaying process beyond stock torch."""
     import torch
 
@@ -191,6 +192,20 @@ def replay_dependencies(gm: Any) -> dict[str, Any]:
     collectives: set[str] = set()
     group_sizes: set[int] = set()
     groups: dict[str, int | None] = {}
+    if source is not None:
+        tree = ast.parse(source)
+        parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Attribute):
+                continue
+            parent = parents.get(node)
+            if isinstance(parent, ast.Attribute) and parent.value is node:
+                continue
+            parts = ast.unparse(node).split(".")
+            if len(parts) in {4, 5} and parts[:2] == ["torch", "ops"] and parts[2] not in (
+                BUILTIN_OP_NAMESPACES | COLLECTIVE_OP_NAMESPACES
+            ):
+                custom.add(parts[2] + "::" + ".".join(parts[3:]))
     for module in _graph_modules(gm):
         for node in module.graph.nodes:
             if node.op != "call_function":

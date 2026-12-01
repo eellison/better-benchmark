@@ -67,7 +67,7 @@ def _sidecar_symbol_hints(graph_path: Path) -> dict:
 
 
 def _build_symbolic_inputs(specs, dev, symbol_hints=None,
-                           symbol_definitions=None):
+                            symbol_definitions=None, fake_mode=None):
     """Rebuild the forward inputs for a dynamic saved graph with ONE shared
     ShapeEnv symbol per symbol NAME, so a symint input (arg2_1:Sym(s16)) and a
     tensor dynamic dim (arg4_1:[...,s16,...]) trace as the SAME symbol — the
@@ -92,9 +92,18 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
     # picks which concrete size make_fx traces at — the symbol stays symbolic
     # regardless — so the default is safe for structure, wrong for the point.
     definitions = dict(symbol_definitions or {})
-    hints: dict[str, int] = {}
+    from input_codec import _symbol_point_value
+    unobserved_symbols = {name for name, definition in definitions.items()
+                          if _symbol_point_value(definition) is None and name not in (symbol_hints or {})}
+    float_symbols = {name for name, definition in definitions.items()
+                     if definition.get("kind") == "symfloat"}
+    float_symbols.update(spec["expr"] for spec in specs
+                         if spec.get("kind") == "symfloat" and isinstance(spec.get("expr"), str)
+                         and spec["expr"].isidentifier())
+    hints: dict[str, int | float] = {}
     for name, definition in definitions.items():
-        observed = _coerce_hint(definition)
+        observed = (_symbol_point_value(definition)
+                    if name in float_symbols else _coerce_hint(definition))
         optimization_hint = definition.get("optimization_hint")
         if observed is not None:
             hints[name] = observed
@@ -129,9 +138,9 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
     for s in specs:
         if not isinstance(s, dict):
             continue
-        if s.get("kind") == "symint" and isinstance(s.get("expr"), str):
+        if s.get("kind") in {"symint", "symfloat"} and isinstance(s.get("expr"), str):
             for nm in _expr_symbols(s["expr"]):
-                hints.setdefault(nm, int(s.get("hint", 2) or 2))
+                hints.setdefault(nm, s.get("value", s.get("hint", 2)) or 2)
     # Seed any still-unhinted symbols that appear in tensor SHAPE *or* STRIDE
     # tokens. Strides are seeded too: a symbol that occurs ONLY in a stride
     # expr (e.g. a permuted/non-contiguous dynamic tensor) would otherwise be
@@ -143,54 +152,52 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
             if isinstance(tok, str):
                 for nm in _expr_symbols(tok):
                     hints.setdefault(nm, 2)
-    if not hints:
-        return None
-
-    shape_env = ShapeEnv()
+    scalar_symbols = set().union(*(_expr_symbols(spec["expr"]) for spec in specs
+                                  if spec.get("kind") == "symint" and isinstance(spec.get("expr"), str)))
+    layout_symbols = set().union(*(_expr_symbols(token) for spec in specs
+                                  for token in list(spec.get("shape") or []) + list(spec.get("stride") or [])
+                                  if isinstance(token, str)))
+    size_symbols = {token for spec in specs
+                    for token in list(spec.get("shape") or []) + list(spec.get("stride") or [])
+                    if isinstance(token, str) and token.isidentifier()}
+    shape_env = fake_mode.shape_env if fake_mode is not None else ShapeEnv()
+    if shape_env is None:
+        raise ValueError("symbolic input reconstruction requires a ShapeEnv")
     symnodes: dict[str, object] = {}
-    trace_hints: dict[str, int] = {}
+    trace_hints: dict[str, int | float] = {}
     for nm, h in hints.items():
-        # ShapeEnv 0/1-specializes size hints of 0 and 1 — the created "symbol"
-        # collapses to a constant, so a dynamic dim would silently recapture as
-        # static. The hint only picks the concrete size make_fx traces at (the
-        # symbol stays symbolic regardless), so trace at >=2 to keep it dynamic.
-        trace_h = h if isinstance(h, int) and h >= 2 else 2
+        if nm in float_symbols:
+            import sympy
+            from torch.utils._sympy.value_ranges import ValueRanges
+
+            defn = definitions.get(nm) or {}
+            trace_hints[nm] = float(h)
+            if defn.get("unbacked", True) or nm in unobserved_symbols:
+                symfloat = shape_env.create_unbacked_symfloat()
+                observed = h if nm in (symbol_hints or {}) else _symbol_point_value(defn)
+                if observed is not None:
+                    shape_env.set_real_tensor_prop_unbacked_vals(symfloat.node.expr, float(observed))
+            else:
+                symbol = shape_env.create_symbol(float(h), source=LocalSource(nm),
+                                                dynamic_dim=DimDynamic.DYNAMIC, positive=None,
+                                                do_not_specialize_zero_one=True)
+                symfloat = shape_env.create_symfloatnode(symbol, hint=float(h))
+            recorded_range = defn.get("range")
+            if recorded_range is not None:
+                lo, hi = recorded_range
+                shape_env._update_var_to_range(symfloat.node.expr, ValueRanges(
+                    -sympy.oo if lo is None else sympy.Float(lo),
+                    sympy.oo if hi is None else sympy.Float(hi)))
+            symnodes[nm] = symfloat
+            continue
+        trace_h = h if isinstance(h, int) and (nm in scalar_symbols or nm not in size_symbols or h >= 2) else 2
         trace_hints[nm] = trace_h
         defn = definitions.get(nm) or {}
-        if defn.get("unbacked") is True:
+        if defn.get("unbacked") is True or nm in unobserved_symbols or nm in layout_symbols and h < 2:
             symint = shape_env.create_unbacked_symint(source=LocalSource(nm))
             symnodes[nm] = symint
 
-            # Preserve the captured range instead of replacing it with the
-            # unconstrained default of a fresh unbacked symbol.
-            recorded_range = defn.get("range")
-            if recorded_range is not None:
-                if (not isinstance(recorded_range, list)
-                        or len(recorded_range) != 2):
-                    return None
-                lo, hi = recorded_range
-
-                def valid_bound(value):
-                    return (
-                        value is None
-                        or (isinstance(value, int)
-                            and not isinstance(value, bool))
-                    )
-
-                if (not valid_bound(lo) or not valid_bound(hi)
-                        or (lo is not None and hi is not None and lo > hi)):
-                    return None
-                import sympy
-                from torch.utils._sympy.numbers import int_oo
-                from torch.utils._sympy.value_ranges import ValueRanges
-                shape_env._update_var_to_range(
-                    symint.node.expr,
-                    ValueRanges(
-                        -int_oo if lo is None else sympy.Integer(lo),
-                        int_oo if hi is None else sympy.Integer(hi),
-                    ),
-                )
-            observed = _coerce_hint(defn)
+            observed = h if nm in (symbol_hints or {}) else _coerce_hint(defn)
             if observed is not None:
                 shape_env.set_real_tensor_prop_unbacked_vals(
                     symint.node.expr, observed)
@@ -200,10 +207,39 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
                 shape_env._set_unbacked_var_to_hint_override(
                     symint, optimization_hint)
         else:
+            positive_size = nm in size_symbols and nm not in scalar_symbols
             sym = shape_env.create_symbol(
                 trace_h, source=LocalSource(nm),
-                dynamic_dim=DimDynamic.DYNAMIC)
+                dynamic_dim=DimDynamic.DYNAMIC, positive=True if positive_size else None,
+                do_not_specialize_zero_one=not positive_size)
             symnodes[nm] = shape_env.create_symintnode(sym, hint=trace_h)
+        recorded_range = defn.get("range")
+        if recorded_range is not None:
+            if (not isinstance(recorded_range, list)
+                    or len(recorded_range) != 2):
+                return None
+            lo, hi = recorded_range
+
+            def valid_bound(value):
+                return (
+                    value is None
+                    or (isinstance(value, int)
+                        and not isinstance(value, bool))
+                )
+
+            if (not valid_bound(lo) or not valid_bound(hi)
+                    or (lo is not None and hi is not None and lo > hi)):
+                return None
+            import sympy
+            from torch.utils._sympy.numbers import int_oo
+            from torch.utils._sympy.value_ranges import ValueRanges
+            shape_env._update_var_to_range(
+                symnodes[nm].node.expr,
+                ValueRanges(
+                    -int_oo if lo is None else sympy.Integer(lo),
+                    int_oo if hi is None else sympy.Integer(hi),
+                ),
+            )
 
     # Evaluate a dim/stride token to a torch SymInt (or int), covering the
     # SAME closed expression grammar input_codec accepts everywhere else —
@@ -233,7 +269,7 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
         if tok.isidentifier():
             return symnodes.get(tok)  # bare symbol (None if unknown)
         try:
-            expr = _sympify_expr(tok)
+            expr = _sympify_expr(tok, definitions)
         except ValueError:
             return None  # outside the closed safe grammar — never guess
         free = list(getattr(expr, "free_symbols", ()))
@@ -247,9 +283,10 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
         if not free:
             return int(hint_val)  # constant expr folds to a plain int
         sub = expr.subs({s: symnodes[s.name].node.expr for s in free})
-        return shape_env.create_symintnode(sub, hint=int(hint_val))
+        from torch.fx.experimental.symbolic_shapes import free_unbacked_symbols
+        return shape_env.create_symintnode(sub, hint=None if free_unbacked_symbols(sub) else int(hint_val))
 
-    fake_mode = FakeTensorMode(shape_env=shape_env)
+    fake_mode = fake_mode if fake_mode is not None else FakeTensorMode(shape_env=shape_env)
 
     def _is_contiguous(shape, strides):
         """Row-major contiguous check that works symbolically: compare each
@@ -269,6 +306,20 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
 
     def build(spec):
         kind = spec.get("kind")
+        if kind == "symfloat":
+            expression = spec.get("expr")
+            if expression is None:
+                return float(spec.get("value", spec.get("hint", 1.0)))
+            expr = _sympify_expr(expression, definitions)
+            free = expr.free_symbols
+            if any(symbol.name not in symnodes for symbol in free):
+                return None
+            hint = expr.subs({symbol: trace_hints[symbol.name] for symbol in free})
+            if not free:
+                return float(hint)
+            expr = expr.subs({symbol: symnodes[symbol.name].node.expr for symbol in free})
+            from torch.fx.experimental.symbolic_shapes import free_unbacked_symbols
+            return shape_env.create_symfloatnode(expr, hint=None if free_unbacked_symbols(expr) else float(hint))
         if kind == "symint":
             nm = spec.get("expr")
             if nm is None:
@@ -303,6 +354,7 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
                     storage = 1
                     for st, d in zip(strides, shape):
                         storage = storage + st * (d - 1)
+                    storage = torch.sym_max(storage, 0)
                     base = torch.empty([storage], dtype=dtype, device=tdev)
                     return torch.as_strided(base, shape, strides)
             return torch.empty(shape, dtype=dtype, device=tdev)
@@ -310,9 +362,11 @@ def _build_symbolic_inputs(specs, dev, symbol_hints=None,
     inputs = []
     for spec in specs:
         built = build(spec)
-        if built is None:
+        if built is None and spec.get("kind") != "scalar":
             return None  # unresolved -> let caller fall back to real mode
         inputs.append(built)
+    # These symbols belong to external inputs, not outputs of an operator being traced.
+    shape_env.pending_fresh_unbacked_symbols.clear()
     return fake_mode, inputs
 
 

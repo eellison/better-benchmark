@@ -37,6 +37,7 @@ import torch
 import torch.fx as fx
 from torch._subclasses.fake_tensor import FakeTensorMode
 from torch.fx.experimental.proxy_tensor import make_fx
+from torch.testing._internal.common_utils import run_tests, TestCase
 
 from capture_hook import (
     canonicalize_subgraph,
@@ -963,6 +964,26 @@ def test_alias_group_codec_roundtrip():
     malformed = [list(entry[0]), entry[1], dict(entry[2], alias="zero")]
     with pytest.raises(ValueError, match="nonnegative integer"):
         spec_from_compact(malformed)
+
+
+class TestInputContracts(TestCase):
+    def test_symint_codec_roundtrip_preserves_name_and_expression(self):
+        from input_codec import compact_from_spec, spec_from_compact
+
+        spec = {
+            "kind": "symint",
+            "name": "batch",
+            "value": 32,
+            "symbolic_expr": "s0 + 1",
+        }
+        entry = compact_from_spec(spec, include_name=True)
+        self.assertEqual(spec_from_compact(entry), spec)
+
+    def test_unknown_dtype_is_rejected(self):
+        from full_graph_harness import _torch_dtype
+
+        with self.assertRaisesRegex(ValueError, "unsupported torch dtype"):
+            _torch_dtype("not_a_torch_dtype")
 
 
 def test_alias_group_generation_shares_storage():
@@ -3526,3 +3547,7 @@ def test_distinct_dynamic_bindings_respects_guards(tmp_path):
         rf3, [("a", {"s0": 8, "s1": 8}, {})], n=2)
     for b in wb3:
         assert b["s1"] <= 16, f"range-max exceeded: {b}"
+
+
+if __name__ == "__main__":
+    run_tests()

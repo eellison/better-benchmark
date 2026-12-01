@@ -10,6 +10,7 @@ planner used by partition repros—rather than maintaining a second replay path.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import math
 import operator
@@ -752,6 +753,10 @@ def run_numerics_gate(
     return summary, first_eager_out
 
 
+class UnboundGraphSymbolsError(ValueError):
+    """Replay needs explicit bindings for symbols without an observed point."""
+
+
 @dataclass(frozen=True)
 class FullGraphDefinition:
     path: Path
@@ -870,14 +875,21 @@ _DTYPE_SHORT_NAMES = {
     "c64": "complex64",
     "c128": "complex128",
     "f8e4m3fn": "float8_e4m3fn",
+    "f8e4m3fnuz": "float8_e4m3fnuz",
+    "f8e4m3b11fnuz": "float8_e4m3b11fnuz",
     "f8e5m2": "float8_e5m2",
+    "f8e5m2fnuz": "float8_e5m2fnuz",
+    "f8e8m0fnu": "float8_e8m0fnu",
 }
 
 
 def _torch_dtype(dtype_name: str):
     import torch
 
-    return getattr(torch, dtype_name, torch.float32)
+    dtype = getattr(torch, dtype_name, None)
+    if not isinstance(dtype, torch.dtype):
+        raise ValueError(f"unsupported torch dtype: {dtype_name}")
+    return dtype
 
 
 def _dtype_name(dtype: Any) -> str:
@@ -920,6 +932,8 @@ def _concrete_int(value: Any, *, default: int = 32) -> int:
         _raise_unsupported_symfloat("integer metadata reconstruction")
     try:
         if hasattr(value, "node") and hasattr(value.node, "hint"):
+            if value.node.hint is None and getattr(value.node.expr, "is_Integer", False):
+                return int(value.node.expr)
             return int(value.node.hint)
         return int(value)
     except Exception:
@@ -1225,13 +1239,13 @@ def _harvest_shape_env(shape_env: Any) -> dict | None:
 
 
 def _shape_env_from_gm(gm: Any) -> Any:
-    """The live ShapeEnv backing any SymInt dim/stride/input in gm, or None."""
+    """The live ShapeEnv backing symbolic tensor layouts, capacity or scalar inputs."""
     import torch
 
     for node in gm.graph.nodes:
         val = (node.meta or {}).get("val")
         if torch.is_tensor(val):
-            for s in (*val.shape, *val.stride()):
+            for s in (*val.shape, *val.stride(), val.storage_offset(), val.untyped_storage().nbytes()):
                 se = _shape_env_of(s)
                 if se is not None:
                     return se
@@ -1888,9 +1902,12 @@ def _tensor_spec_from_value(
         if expr is not None:
             spec["storage_nbytes_expr"] = expr
         if hint is None and expr is None:
-            raise ValueError(
-                f"tensor {name!r} has an unresolved symbolic storage "
-                "capacity")
+            if getattr(storage_nbytes.node.expr, "is_Integer", False):
+                spec["storage_nbytes"] = int(storage_nbytes.node.expr)
+            else:
+                raise ValueError(
+                    f"tensor {name!r} has an unresolved symbolic storage "
+                    "capacity")
     else:
         spec["storage_nbytes"] = int(storage_nbytes)
     # Symbolic shape/stride from the LIVE SymNodes (dynamic capture): the
@@ -1952,6 +1969,14 @@ def _exact_tensor_payload(value: Any, *, max_numel: int = 4096) -> dict[str, Any
 def _scalar_spec_from_value(name: str, value: Any) -> dict[str, Any]:
     import torch
 
+    if isinstance(value, torch.Generator):
+        device = value.device
+        return {
+            "kind": "generator",
+            "name": name,
+            "device_type": device.type,
+            "device_index": device.index or 0,
+        }
     if isinstance(value, torch.SymFloat):
         spec = {
             "kind": "symfloat",
@@ -2145,6 +2170,253 @@ def graph_constraints_from_gm(
     return payload
 
 
+def _source_symbol_observations(source_specs):
+    """Independent symbol values recorded by a runnable's InputWriter."""
+    observed = {}
+    for spec in source_specs:
+        values = list((spec.get("_symbol_bindings") or {}).items())
+        if spec.get("symbolic_storage_offset"):
+            values.append((spec["symbolic_storage_offset"], spec.get("storage_offset")))
+        if spec.get("kind") == "symint" and spec.get("symbolic_expr"):
+            values.append((spec["symbolic_expr"], spec.get("value", spec.get("hint"))))
+        for symbolic_key, concrete_key in (
+            ("symbolic_dims", "shape"), ("symbolic_stride_dims", "stride"),
+        ):
+            concrete = spec.get(concrete_key) or []
+            for entry in spec.get(symbolic_key, []):
+                dim = int(entry["dim"])
+                if dim < len(concrete):
+                    expression_key = "symbol" if symbolic_key == "symbolic_dims" else "expr"
+                    values.append((entry[expression_key], concrete[dim]))
+        for expression, value in values:
+            if not str(expression).isidentifier() or not isinstance(value, (int, float)) or isinstance(value, bool):
+                continue
+            if observed.setdefault(expression, value) != value:
+                raise ValueError(f"reader inputs disagree on observed symbol {expression!r}")
+    return observed
+
+
+def _reconcile_source_symbols(payload, source_specs, gm):
+    """Use source symbol names consistently in retained graphs and sidecars."""
+    import sympy
+    from input_codec import _sympify_expr
+
+    shape_env = _shape_env_from_gm(gm)
+    replacements = getattr(shape_env, "replacements", {}) or {}
+    replaced = {str(symbol) for symbol in replacements}
+    if payload.get("symbols") and replaced:
+        symbol_definitions = payload["symbols"]
+        payload["symbols"] = {name: definition for name, definition in payload["symbols"].items()
+                              if name not in replaced}
+        canonical_replacements = {_sympify_expr(str(symbol), symbol_definitions): _sympify_expr(str(value), symbol_definitions)
+                                  for symbol, value in replacements.items()}
+        guards = []
+        for guard in payload.get("guards", []):
+            expression = _sympify_expr(guard, symbol_definitions).subs(canonical_replacements)
+            if expression is True or expression is sympy.true:
+                continue
+            if expression is False or expression is sympy.false:
+                raise ValueError("symbol replacements contradict a captured guard")
+            guards.append(str(expression))
+        payload["guards"] = guards
+    pairs = []
+    for generated, source in zip(payload["inputs"], source_specs):
+        if generated.get("expr") and source.get("symbolic_expr"):
+            pairs.append((generated["expr"], source["symbolic_expr"]))
+        symbolic = generated.get("symbolic") or {}
+        if symbolic.get("offset_expr") and source.get("symbolic_storage_offset"):
+            pairs.append((symbolic["offset_expr"], source["symbolic_storage_offset"]))
+        for source_key, generated_key, concrete_key in (
+            ("symbolic_dims", "shape_exprs", "shape"),
+            ("symbolic_stride_dims", "stride_exprs", "stride"),
+        ):
+            expressions = symbolic.get(generated_key) or []
+            concrete = generated.get(concrete_key) or []
+            for entry in source.get(source_key, []):
+                dim = int(entry["dim"])
+                expression = expressions[dim] if dim < len(expressions) else None
+                if expression is None and concrete_key == "shape" and dim < len(concrete):
+                    expression = concrete[dim]
+                if expression is not None:
+                    expression_key = "symbol" if source_key == "symbolic_dims" else "expr"
+                    pairs.append((expression, entry[expression_key]))
+    input_symbols = set().union(*(_sympify_expr(str(source)).free_symbols for _, source in pairs))
+    for generated, source in zip(payload["inputs"], source_specs):
+        capacity = source.get("storage_nbytes_expr")
+        if capacity and generated.get("storage_nbytes_expr") and not _sympify_expr(capacity).free_symbols <= input_symbols:
+            pairs.append((generated["storage_nbytes_expr"], capacity))
+    renames = {}
+    source_symbols = {}
+    source_guards = []
+    observations = _source_symbol_observations(source_specs)
+    pairs.sort(key=lambda pair: (
+        isinstance(_sympify_expr(str(pair[1])), sympy.Symbol)
+        and not isinstance(_sympify_expr(str(pair[0])), sympy.Symbol),
+        len(_sympify_expr(str(pair[1])).free_symbols),
+    ))
+    for generated, source in pairs:
+        target = _sympify_expr(str(source))
+        traced = _sympify_expr(re.sub(
+            r"\b\w+\b", lambda match: renames.get(match[0], match[0]), str(generated)))
+        if traced == target:
+            for symbol in _sympify_expr(str(generated)).free_symbols:
+                renames.setdefault(symbol.name, symbol.name)
+            continue
+        wilds = {symbol: sympy.Wild(symbol.name, properties=[lambda value: isinstance(value, sympy.Symbol)])
+                 for symbol in target.free_symbols if symbol.name not in renames.values()}
+        known = set(renames.values())
+        already_named_root = (isinstance(target, sympy.Symbol) and target.name not in known
+                              and all(symbol.name in renames for symbol in _sympify_expr(str(generated)).free_symbols))
+        matched = None if already_named_root else traced.match(target.xreplace(wilds))
+        if matched is None:
+            if not traced.free_symbols:
+                for symbol in target.free_symbols:
+                    if symbol.name not in known:
+                        source_symbols[symbol.name] = {"kind": "symint", "unbacked": False,
+                                                       "hint": observations.get(symbol.name), "range": [None, None]}
+                source_guards.append(f"Eq({target}, {traced})")
+                continue
+            if all(symbol.name in known for symbol in traced.free_symbols) and (
+                isinstance(target, sympy.Symbol) or all(symbol.name in known for symbol in target.free_symbols)
+            ):
+                if isinstance(target, sympy.Symbol) and target.name not in known:
+                    source_symbols[target.name] = {
+                        "kind": "symint", "unbacked": False,
+                        "hint": observations.get(target.name), "range": [None, None],
+                    }
+                source_guards.append(f"Eq({target}, {traced})")
+                continue
+            raise ValueError(f"cannot reconcile traced symbol expression {generated!r} with source {source!r}")
+        for symbol, wild in wilds.items():
+            value = matched.get(wild)
+            if value is None:
+                continue
+            previous = renames.setdefault(str(value), symbol.name)
+            if previous != symbol.name:
+                raise ValueError("source and traced symbolic inputs disagree")
+    def rename(value, expression=False):
+        if isinstance(value, str):
+            if expression:
+                return re.sub(r"\b\w+\b", lambda match: renames.get(match[0], match[0]), value)
+            return value
+        if isinstance(value, list):
+            return [rename(item, expression) for item in value]
+        if isinstance(value, dict):
+            result = {}
+            for key, item in value.items():
+                if key == "symbols":
+                    result[key] = {renames.get(name, name): rename(definition)
+                                   for name, definition in item.items()}
+                else:
+                    is_expression = isinstance(key, str) and (key in {"expr", "symbol", "shape", "stride", "guards"} or key.endswith(("_expr", "_exprs")))
+                    result[key] = rename(item, is_expression)
+            return result
+        return value
+
+    payload = rename(payload) if renames else payload
+    if source_symbols:
+        payload["symbols"] = {**payload.get("symbols", {}), **source_symbols}
+    if source_guards:
+        payload["guards"] = [*payload.get("guards", []), *source_guards]
+    saved_contract = (gm.meta or {}).get("better_benchmark_saved_symbol_contract")
+    if saved_contract:
+        payload["symbols"] = {**payload.get("symbols", {}), **saved_contract["symbols"]}
+        payload["guards"] = list(dict.fromkeys([*payload.get("guards", []), *saved_contract["guards"]]))
+    for spec in source_specs:
+        capacity = spec.get("storage_nbytes_expr")
+        if capacity:
+            for symbol in _sympify_expr(capacity).free_symbols:
+                if symbol.name not in payload.get("symbols", {}):
+                    observed = observations.get(symbol.name)
+                    definition = {"kind": "symint", "unbacked": observed is None, "range": [None, None]}
+                    if observed is not None:
+                        definition["hint"] = observed
+                    payload.setdefault("symbols", {})[symbol.name] = definition
+    recorded_observations = (gm.meta or {}).get("better_benchmark_source_symbol_observations")
+    if recorded_observations is None:
+        recorded_observations = observations if (gm.meta or {}).get("better_benchmark_reader_inputs_observed") else {}
+    for name, value in recorded_observations.items():
+        definition = payload.get("symbols", {}).get(name)
+        if definition is not None:
+            key = "observed_value" if definition.get("unbacked") else "hint"
+            definition[key] = value
+    return payload
+
+
+def _merge_source_input_constraints(
+    generated: list[dict[str, Any]],
+    source: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], bool]:
+    if len(generated) != len(source):
+        raise ValueError(
+            "source input count does not match captured graph placeholders: "
+            f"{len(source)} != {len(generated)}"
+        )
+
+    merged = []
+    captured_dynamic = False
+    for index, (generated_spec, source_spec) in enumerate(zip(generated, source)):
+        fake_generator = (
+            generated_spec.get("kind") == "scalar"
+            and source_spec.get("kind") == "generator"
+        )
+        specialized_float = generated_spec.get("kind") == "scalar" and source_spec.get("kind") == "symfloat"
+        if generated_spec.get("kind") != source_spec.get("kind") and not (fake_generator or specialized_float):
+            raise ValueError(
+                f"source input kind does not match captured placeholder {index}"
+            )
+        spec = dict(generated_spec)
+        if fake_generator:
+            spec.pop("value", None)
+            spec["kind"] = "generator"
+        if specialized_float:
+            spec["kind"] = "symfloat"
+        if spec.get("kind") == "symfloat" and source_spec.get("dtype") is not None:
+            spec["dtype"] = source_spec["dtype"]
+        if spec.get("kind") in {"scalar", "symint", "symfloat"} and "value" in source_spec:
+            spec["value"] = source_spec["value"]
+        if spec.get("kind") in {"symint", "symfloat"} and not spec.get("expr") and source_spec.get("symbolic_expr"):
+            spec["expr"] = source_spec["symbolic_expr"]
+        if spec.get("kind") == "generator":
+            spec["device_type"] = source_spec.get("device_type", "cpu")
+            spec["device_index"] = int(source_spec.get("device_index", 0))
+        for key in ("shape", "stride", "device", "storage_offset", "alias_group", "storage_nbytes"):
+            if source_spec.get(key) is not None:
+                spec[key] = source_spec[key]
+        if source_spec.get("storage_nbytes") is not None and "storage_nbytes_expr" not in source_spec:
+            if spec.get("storage_nbytes_expr") is not None:
+                spec["storage_nbytes_expr"] = f"Max({spec['storage_nbytes_expr']}, {source_spec['storage_nbytes']})"
+        for key in (
+            "symbolic_expr",
+            "symbolic_dims",
+            "symbolic_stride_dims",
+            "symbolic_storage_offset",
+            "storage_nbytes_expr",
+        ):
+            if key in source_spec:
+                spec[key] = source_spec[key]
+                captured_dynamic = True
+        symbolic = dict(spec.get("symbolic") or {})
+        for source_key, target_key, layout_key in (
+            ("symbolic_dims", "shape_exprs", "shape"),
+            ("symbolic_stride_dims", "stride_exprs", "stride"),
+        ):
+            entries = source_spec.get(source_key) or []
+            if not entries:
+                continue
+            expressions = list(symbolic.get(target_key) or [None] * len(spec[layout_key]))
+            expression_key = "symbol" if source_key == "symbolic_dims" else "expr"
+            for entry in entries:
+                expressions[int(entry["dim"])] = entry[expression_key]
+            symbolic[target_key] = expressions
+        if source_spec.get("symbolic_storage_offset") is not None:
+            symbolic["offset_expr"] = source_spec["symbolic_storage_offset"]
+        if symbolic:
+            spec["symbolic"] = symbolic
+        merged.append(spec)
+    return merged, captured_dynamic
+
+
 def _placeholder_storage_groups(gm: Any) -> list[list[str]]:
     """Group placeholder names whose meta vals share one untyped storage."""
     import torch
@@ -2193,6 +2465,7 @@ def write_full_graph_metadata(
     permutation_indices: dict[str, int] | None = None,
     permutation_exprs: dict[str, str] | None = None,
     observed_stats: dict[str, dict] | None = None,
+    source_input_specs: list[dict[str, Any]] | None = None,
 ) -> Path:
     graph_path = Path(graph_path)
     payload = graph_constraints_from_gm(
@@ -2203,6 +2476,39 @@ def write_full_graph_metadata(
         permutation_exprs=permutation_exprs,
         observed_stats=observed_stats,
     )
+    source_attrs = (gm.meta or {}).get("better_benchmark_source_tensor_attrs")
+    if source_attrs is not None:
+        payload["tensor_attrs"] = {name: _tensor_spec_from_value(name, value, include_exact=True)
+                                   for name, value in source_attrs.items()}
+    if source_input_specs is not None:
+        payload = _reconcile_source_symbols(payload, source_input_specs, gm)
+        payload["inputs"], captured_dynamic = _merge_source_input_constraints(
+            payload["inputs"], source_input_specs
+        )
+        payload["captured_dynamic"] = captured_dynamic
+        if (gm.meta or {}).get("better_benchmark_source_code") is not None:
+            renamed = {}
+            for spec, source_spec in zip(payload["inputs"], source_input_specs):
+                if source_spec.get("name"):
+                    renamed[spec["name"]] = source_spec["name"]
+                    spec["name"] = source_spec["name"]
+            if payload.get("storage_groups"):
+                payload["storage_groups"] = [
+                    [renamed.get(name, name) for name in group]
+                    for group in payload["storage_groups"]
+                ]
+        storage_groups = {}
+        for spec in payload["inputs"]:
+            if spec.get("alias_group") is not None:
+                storage_groups.setdefault(spec["alias_group"], []).append(spec)
+        if storage_groups:
+            payload["storage_groups"] = []
+            for group, members in enumerate(storage_groups.values()):
+                for spec in members:
+                    spec["alias_group"] = group
+                payload["storage_groups"].append([spec["name"] for spec in members])
+        else:
+            payload.pop("storage_groups", None)
     payload["graph"] = graph_path.name
     if extra:
         payload.update(extra)
@@ -2410,6 +2716,13 @@ def _parse_device(device_str: str | None) -> str | None:
 
 
 def _forward_signature(content: str) -> str | None:
+    normalized = content.replace("class <lambda>", "class Repro")
+    try:
+        tree = ast.parse(normalized)
+    except SyntaxError:
+        tree = None
+    if tree is not None and sum(isinstance(node, ast.ClassDef) for node in tree.body) > 1:
+        content = ast.get_source_segment(normalized, _root_graph_class(tree))
     match = re.search(r"def forward\(self,?\s*(.*?)\):", content, re.DOTALL)
     return match.group(1) if match else None
 
@@ -2442,12 +2755,12 @@ def parse_full_graph_inputs(
     for arg in _split_signature_args(sig):
         name_match = re.match(r"(\w+)", arg)
         name = name_match.group(1) if name_match else f"arg{len(specs)}"
-        annotation_match = re.match(r'\w+\s*:\s*"([^"]*)"', arg)
+        annotation_match = re.match(r'''\w+\s*:\s*(['"])(.*?)\1''', arg)
         if annotation_match is None:
             specs.append({"kind": "scalar", "name": name, "value": 1})
             continue
 
-        annotation = annotation_match.group(1)
+        annotation = annotation_match.group(2)
         if annotation.startswith("Sym(") and annotation.endswith(")"):
             # A live symint input. ``value`` is the concrete stand-in legacy
             # (hint-only) loaders use; a non-literal annotation also keeps
@@ -2474,7 +2787,9 @@ def parse_full_graph_inputs(
             continue
 
         dtype_token, shape_str, stride_str, device_str = tensor_match.groups()
-        dtype_name = _DTYPE_SHORT_NAMES.get(dtype_token, "float32")
+        if dtype_token not in _DTYPE_SHORT_NAMES:
+            raise ValueError(f"unsupported full graph dtype: {dtype_token}")
+        dtype_name = _DTYPE_SHORT_NAMES[dtype_token]
         # shape/stride stay concrete (symbols take _parse_intish's default);
         # the exact expr tokens go in a "symbolic" block (None where static),
         # the same structure the sidecar records from live SymNodes, so the
@@ -2529,19 +2844,59 @@ def parse_full_graph_inputs(
     return specs
 
 
+def _tensor_attr_source_lines(content: str):
+    try:
+        tree = ast.parse(content.replace("class <lambda>", "class Repro"))
+    except SyntaxError:
+        return [("", line) for line in content.splitlines()]
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef)
+               and any(ast.unparse(base) in {"Module", "torch.nn.Module"} for base in node.bases)]
+    if not classes:
+        return [("", line) for line in content.splitlines()]
+    if any(isinstance(member, ast.ClassDef) for node in classes for member in node.body):
+        tree = _flatten_printed_graph_classes(classes)
+        content = ast.unparse(tree)
+        tree = ast.parse(content)
+    root = _root_graph_class(tree)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    lines = content.splitlines()
+    result = []
+
+    def collect(node, prefix, ancestors):
+        result.extend((prefix, line) for line in lines[node.lineno - 1:node.end_lineno])
+        for member in node.body:
+            if not isinstance(member, ast.FunctionDef) or member.name != "__init__":
+                continue
+            for assignment in ast.walk(member):
+                if not isinstance(assignment, ast.Assign) or not isinstance(assignment.value, ast.Call):
+                    continue
+                child = classes.get(ast.unparse(assignment.value.func))
+                if child is None or child.name in ancestors:
+                    continue
+                for target in assignment.targets:
+                    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+                        collect(child, prefix + target.attr + ".", ancestors | {child.name})
+
+    collect(root, "", {root.name})
+    return result
+
+
 def parse_full_graph_tensor_attrs(content: str) -> dict[str, dict[str, Any]]:
     """Find saved self._frozen_param* and self._tensor_constant* references."""
     attrs: dict[str, dict[str, Any]] = {}
     pattern = re.compile(
-        r'\w+:\s*"(\w+)\[([^\]]*)\](?:\[([^\]]*)\])?([^"]*)"\s*=\s*'
-        r"self\.(_(?:frozen_param|tensor_constant)\w*)"
+        r'''\w+:\s*(['"])(\w+)\[([^\]]*)\](?:\[([^\]]*)\])?(.*?)\1\s*=\s*'''
+        r"self\.((?:\w+\.)*_(?:frozen_param|tensor_constant)\w*)"
     )
-    for line in content.splitlines():
+    for prefix, line in _tensor_attr_source_lines(content):
         match = pattern.search(line)
         if not match:
             continue
-        dtype_token, shape_str, stride_str, device_str, attr_name = match.groups()
-        dtype_name = _DTYPE_SHORT_NAMES.get(dtype_token, "float32")
+        dtype_token, shape_str, stride_str, device_str, attr_name = match.groups()[1:]
+        attr_name = prefix + attr_name
+        if dtype_token not in _DTYPE_SHORT_NAMES:
+            raise ValueError(f"unsupported full graph dtype: {dtype_token}")
+        dtype_name = _DTYPE_SHORT_NAMES[dtype_token]
         shape = _parse_shape(shape_str)
         generator = _default_generator_for_attr_dtype(dtype_name)
         attrs[attr_name] = {
@@ -2669,7 +3024,18 @@ def _resolve_annotation_expr(
 ) -> int:
     import sympy
 
-    expr = sympy.sympify(expr_text, rational=False)
+    normalized = expr_text.replace("math.ceil", "ceiling").replace(
+        "math.floor", "floor"
+    )
+    expr = sympy.sympify(
+        normalized,
+        locals={
+            "CeilToInt": sympy.ceiling,
+            "FloorDiv": lambda left, right: sympy.floor(left / right),
+            "IntTrueDiv": lambda left, right: left / right,
+        },
+        rational=False,
+    )
     missing = sorted(
         str(symbol)
         for symbol in expr.free_symbols
@@ -2949,7 +3315,9 @@ def _validate_sidecar_inputs(
         # historical ``symint`` label.
         ambiguous_symfloat = (
             sidecar_kind == "symfloat" and annotation_kind == "symint")
-        if sidecar_kind != annotation_kind and not ambiguous_symfloat:
+        if sidecar_kind != annotation_kind and not ambiguous_symfloat and not (
+            sidecar_kind == "generator" and annotation_kind == "scalar"
+        ):
             raise ValueError(
                 "full graph sidecar input kind does not match forward annotations "
                 f"for input {idx}: {sidecar_kind!r} != {annotation_kind!r}"
@@ -3095,10 +3463,559 @@ def _strip_runnable_boilerplate(content: str) -> str:
     return re.sub(r"^mod\s*=\s*Repro\(\)\s*$", "", content, flags=re.MULTILINE)
 
 
+def _root_graph_class(tree):
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef)
+               and any(ast.unparse(base) in {"Module", "torch.nn.Module"} for base in node.bases)]
+    if len(classes) == 1:
+        return classes[0]
+    roots = [node for node in classes if node.name == "Repro"]
+    if len(roots) != 1 or len({node.name for node in classes}) != len(classes):
+        raise ValueError("graph source must have one Repro root and distinct graph class names")
+    return roots[0]
+
+
+def _flatten_printed_graph_classes(classes):
+    flattened = []
+
+    def flatten(node, prefix):
+        children = [member for member in node.body if isinstance(member, ast.ClassDef)
+                    and any(ast.unparse(base) in {"Module", "torch.nn.Module"} for base in member.bases)]
+        if children:
+            node.body = [member for member in node.body if member not in children]
+            initializer = next((member for member in node.body
+                                if isinstance(member, ast.FunctionDef) and member.name == "__init__"), None)
+            if initializer is None:
+                initializer = ast.parse("def __init__(self):\n    super().__init__()\n").body[0]
+                node.body.insert(0, initializer)
+            for child in children:
+                attribute = child.name
+                child.name = prefix + "_" + attribute
+                flatten(child, child.name)
+                initializer.body.append(ast.Assign(
+                    targets=[ast.Attribute(value=ast.Name(id="self", ctx=ast.Load()), attr=attribute, ctx=ast.Store())],
+                    value=ast.Call(func=ast.Name(id=child.name, ctx=ast.Load()), args=[], keywords=[])))
+        flattened.append(node)
+
+    for node in classes:
+        if len(classes) == 1:
+            node.name = "Repro"
+        flatten(node, node.name)
+    return ast.fix_missing_locations(ast.Module(body=flattened, type_ignores=[]))
+
+
+def load_graph_class_from_source(
+    content: str, path: str | Path, *, custom_ops: frozenset[str] = frozenset(),
+):
+    tree = ast.parse(content, filename=str(path))
+    graph_classes = [node for node in tree.body if isinstance(node, ast.ClassDef)
+                     and any(ast.unparse(base) in {"Module", "torch.nn.Module"} for base in node.bases)]
+    if any(isinstance(member, ast.ClassDef) for node in graph_classes for member in node.body):
+        tree = _flatten_printed_graph_classes(graph_classes)
+        content = ast.unparse(tree)
+        tree = ast.parse(content, filename=str(path))
+        graph_classes = tree.body
+    if len(graph_classes) <= 1:
+        return _load_graph_class_from_source(content, path, custom_ops=custom_ops)
+    root = _root_graph_class(tree)
+    children = {}
+    for node in graph_classes:
+        if node is root:
+            continue
+        children[node.name] = _load_graph_class_from_source(
+            ast.get_source_segment(content, node), path, custom_ops=custom_ops, child_classes=children)
+    return _load_graph_class_from_source(
+        ast.get_source_segment(content, root), path, custom_ops=custom_ops, child_classes=children)
+
+
+def _strip_graph_type_annotations(member, path):
+    annotations = [member.returns, *(arg.annotation for arg in (
+        *member.args.posonlyargs, *member.args.args, *member.args.kwonlyargs,
+        *([member.args.vararg] if member.args.vararg else []),
+        *([member.args.kwarg] if member.args.kwarg else []),
+    ))]
+    allowed_nodes = (ast.Name, ast.Attribute, ast.Constant, ast.Subscript, ast.Tuple,
+                     ast.List, ast.BinOp, ast.BitOr, ast.Load)
+    for annotation in annotations:
+        if annotation is None:
+            continue
+        for node in ast.walk(annotation):
+            if (not isinstance(node, allowed_nodes)
+                    or isinstance(node, ast.Attribute) and node.attr.startswith("__")
+                    or isinstance(node, ast.Name) and node.id.startswith("__")):
+                raise ValueError(f"{path} graph method contains unsupported type annotation")
+    member.returns = None
+    for arg in (*member.args.posonlyargs, *member.args.args, *member.args.kwonlyargs,
+                *([member.args.vararg] if member.args.vararg else []),
+                *([member.args.kwarg] if member.args.kwarg else [])):
+        arg.annotation = None
+
+
+def _load_graph_class_from_source(
+    content: str, path: str | Path, *, custom_ops: frozenset[str], child_classes=None,
+):
+    import builtins
+    import inspect
+    import torch
+    import torch.fx as fx
+    import torch.nn
+    from replay_dependencies import BUILTIN_OP_NAMESPACES, COLLECTIVE_OP_NAMESPACES
+
+    tree = ast.parse(content, filename=str(path))
+    graph_classes = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and any(ast.unparse(base) in {"Module", "torch.nn.Module"} for base in node.bases)
+    ]
+    if len(graph_classes) != 1:
+        raise ValueError(
+            f"{path} must define exactly one torch.nn.Module graph class"
+        )
+    graph_class = graph_classes[0]
+    if (
+        len(graph_class.bases) != 1
+        or ast.unparse(graph_class.bases[0]) not in {"Module", "torch.nn.Module"}
+        or graph_class.decorator_list
+        or graph_class.keywords
+    ):
+        raise ValueError(
+            f"{path} graph class must have one Module base and no decorators or keywords"
+        )
+
+    symbolic_calls = {f"torch._sym_{name}" for name in (
+        "acos", "asin", "atan", "cos", "cosh", "log2", "sin", "sinh", "sqrt", "tan", "tanh",
+    )} | {"torch.sym_float", "torch.sym_int", "torch.sym_ite", "torch.sym_max", "torch.sym_min",
+         "torch.sym_not", "torch.sym_sqrt", "torch.sym_sum"}
+    scalar_builtins = {
+        "abs": builtins.abs,
+        "_operator_abs": builtins.abs,
+        "round": builtins.round,
+        "math_ceil": math.ceil,
+        "math_floor": math.floor,
+    }
+    tensor_constructors = {"torch.randn", "torch.randint"}
+    module_types = {
+        name: value for name, value in vars(torch.nn).items()
+        if not name.startswith("_") and isinstance(value, type)
+        and issubclass(value, torch.nn.Module) and value.__module__.startswith("torch.nn.modules.")
+    }
+    module_types.update(child_classes or {})
+    # Exact public paths emitted by native NNModuleToString, not arbitrary ao providers.
+    fake_quant_constructors = {
+        f"torch.ao.quantization.fake_quantize.{name}" for name in (
+            "FakeQuantize", "FusedMovingAvgObsFakeQuantize",
+        )
+    }
+    qat_constructors = {
+        f"torch.ao.nn.qat.modules.conv.Conv{dim}d" for dim in (1, 2, 3)
+    } | {
+        f"torch.ao.nn.intrinsic.qat.modules.conv_fused.{name}{dim}d"
+        for name in ("ConvBn", "ConvBnReLU", "ConvReLU") for dim in (1, 2, 3)
+    } | {
+        "torch.ao.nn.qat.modules.linear.Linear",
+        "torch.ao.nn.intrinsic.qat.modules.linear_relu.LinearReLU",
+    }
+    observer_types = {
+        f"torch.ao.quantization.observer.{name}" for name in (
+            "FixedQParamsObserver", "HistogramObserver", "MinMaxObserver",
+            "MovingAverageMinMaxObserver", "MovingAveragePerChannelMinMaxObserver",
+            "NoopObserver", "PerChannelMinMaxObserver", "PlaceholderObserver",
+            "RecordingObserver", "ReuseInputObserver",
+        )
+    }
+    qconfig_factory = "torch.ao.quantization.get_default_qat_qconfig"
+    quantization_constructors = fake_quant_constructors | qat_constructors
+    constructor_types = {**module_types, **{f"torch.nn.{name}": value for name, value in module_types.items()}}
+    for constructor_name in quantization_constructors:
+        value = torch
+        for part in constructor_name.split(".")[1:]:
+            value = getattr(value, part)
+        constructor_types[constructor_name] = value
+    module_constructors = constructor_types.keys()
+    quantization_values = quantization_constructors | observer_types | {qconfig_factory} | {
+        "torch.qint8", "torch.quint8", "torch.qint32",
+        "torch.per_tensor_affine", "torch.per_tensor_symmetric",
+        "torch.per_channel_affine", "torch.per_channel_symmetric",
+        "torch.per_channel_affine_float_qparams",
+    }
+    quantization_prefixes = {
+        ".".join(parts[:i]) for name in quantization_values
+        for parts in [name.split(".")] for i in range(2, len(parts))
+    }
+    allowed_calls = {
+        "device",
+        "self.register_buffer",
+        "super",
+        "super().__init__",
+        "tensor",
+        "torch.nn.Parameter",
+    } | symbolic_calls | scalar_builtins.keys() | tensor_constructors
+    allowed_operator_namespaces = BUILTIN_OP_NAMESPACES | COLLECTIVE_OP_NAMESPACES | {
+        "aten",
+        "fbgemm",
+        "flash_attn",
+        "higher_order",
+        "prims",
+    }
+    registered_ops = set()
+    for op in torch._C._dispatch_get_all_op_names():
+        namespace, _, operator = op.partition("::")
+        if namespace in allowed_operator_namespaces:
+            continue
+        name = f"torch.ops.{namespace}.{operator}"
+        registered_ops.add(name)
+        registered_ops.add(f"torch.ops.{namespace}.{operator.split('.')[0]}")
+        if "." not in operator:
+            registered_ops.add(name + ".default")
+    custom_ops = custom_ops | frozenset(registered_ops)
+    custom_namespaces = {op.split(".")[2] for op in custom_ops}
+
+    def is_operator(parts: list[str]) -> bool:
+        return (
+            4 <= len(parts) <= 5
+            and parts[:2] == ["torch", "ops"]
+            and not (parts[2] == "higher_order" and parts[3].startswith("triton_kernel_wrapper"))
+            and (parts[2] in allowed_operator_namespaces or ".".join(parts) in custom_ops)
+        )
+
+    def is_constructor_to(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Attribute)
+            and node.attr == "to"
+            and isinstance(node.value, ast.Call)
+            and ast.unparse(node.value.func) in tensor_constructors | {"tensor"} | module_constructors
+        )
+    def is_module_init(node: ast.AST) -> bool:
+        if isinstance(node, ast.Call) and is_constructor_to(node.func):
+            node = node.func.value
+        return isinstance(node, ast.Call) and ast.unparse(node.func) in module_constructors
+
+    submodule_calls = {
+        ast.unparse(target)
+        for member in graph_class.body if isinstance(member, ast.FunctionDef) and member.name == "__init__"
+        for assignment in ast.walk(member) if isinstance(assignment, ast.Assign) and is_module_init(assignment.value)
+        for target in assignment.targets if isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Name) and target.value.id == "self"
+    }
+    allowed_torch_attributes = {
+        *(f"torch.{name}" for name in _DTYPE_SHORT_NAMES.values()),
+        "torch.channels_last",
+        "torch.channels_last_3d",
+        "torch.contiguous_format",
+        "torch.preserve_format",
+        "torch.ops",
+        "torch.nn",
+        "torch.nn.Parameter",
+        "torch.strided",
+        "torch.uint8",
+    } | symbolic_calls | tensor_constructors | {f"torch.nn.{name}" for name in module_types} | quantization_values
+    forbidden_nodes = (
+        ast.AsyncFunctionDef,
+        ast.Await,
+        ast.ClassDef,
+        ast.Delete,
+        ast.DictComp,
+        ast.For,
+        ast.FunctionDef,
+        ast.GeneratorExp,
+        ast.Global,
+        ast.If,
+        ast.Import,
+        ast.ImportFrom,
+        ast.Lambda,
+        ast.ListComp,
+        ast.Match,
+        ast.Nonlocal,
+        ast.SetComp,
+        ast.Try,
+        ast.While,
+        ast.With,
+        ast.Yield,
+        ast.YieldFrom,
+    )
+    for member in graph_class.body:
+        if isinstance(member, ast.Expr) and isinstance(member.value, ast.Constant):
+            continue
+        if not isinstance(member, ast.FunctionDef):
+            raise ValueError(f"{path} graph class contains executable class-level code")
+        if member.decorator_list:
+            raise ValueError(f"{path} graph methods cannot use decorators")
+        _strip_graph_type_annotations(member, path)
+        defaults = [*member.args.defaults, *member.args.kw_defaults]
+        if any(
+            default is not None and not isinstance(default, ast.Constant)
+            for default in defaults
+        ):
+            raise ValueError(f"{path} graph methods require literal defaults")
+        local_names = {
+            arg.arg
+            for arg in (
+                *member.args.posonlyargs,
+                *member.args.args,
+                *member.args.kwonlyargs,
+            )
+        }
+        if member.args.vararg is not None:
+            local_names.add(member.args.vararg.arg)
+        if member.args.kwarg is not None:
+            local_names.add(member.args.kwarg.arg)
+        local_names.update(
+            node.id
+            for node in ast.walk(member)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+        )
+        parents = {
+            child: parent
+            for parent in ast.walk(member)
+            for child in ast.iter_child_nodes(parent)
+        }
+        for node in ast.walk(member):
+            if node is not member and isinstance(node, forbidden_nodes):
+                raise ValueError(
+                    f"{path} graph method contains unsupported {type(node).__name__}"
+                )
+            if isinstance(node, ast.Name) and node.id in {
+                "__builtins__",
+                "__import__",
+                "compile",
+                "eval",
+                "exec",
+                "globals",
+                "locals",
+                "open",
+            }:
+                raise ValueError(f"{path} graph method references unsafe name {node.id!r}")
+            if (
+                isinstance(node, ast.Name)
+                and isinstance(node.ctx, ast.Load)
+                and node.id not in local_names
+                and node.id
+                not in {"device", "inf", "nan", "super", "tensor", "torch"} | scalar_builtins.keys() | module_types.keys()
+            ):
+                raise ValueError(
+                    f"{path} graph method references unsupported global {node.id!r}"
+                )
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr.startswith("__")
+                and ast.unparse(node) != "super().__init__"
+            ):
+                raise ValueError(
+                    f"{path} graph method references unsafe attribute {node.attr!r}"
+                )
+            if isinstance(node, ast.Attribute):
+                attribute_name = ast.unparse(node)
+                constructor_to = member.name == "__init__" and is_constructor_to(node)
+                parts = attribute_name.split(".")
+                is_operator_attribute = (
+                    len(parts) >= 2
+                    and parts[:2] == ["torch", "ops"]
+                    and (
+                        len(parts) == 2
+                        or (
+                            3 <= len(parts) <= 5
+                            and (
+                                parts[2] in allowed_operator_namespaces
+                                or len(parts) == 3 and parts[2] in custom_namespaces
+                                or is_operator(parts)
+                            )
+                        )
+                    )
+                )
+                if (
+                    attribute_name.startswith("torch.")
+                    and attribute_name not in allowed_torch_attributes
+                    and not (attribute_name in quantization_prefixes
+                             and isinstance(parents.get(node), ast.Attribute)
+                             and parents[node].value is node)
+                    and not is_operator_attribute
+                    and not constructor_to
+                ):
+                    raise ValueError(
+                        f"{path} graph method references unsupported torch "
+                        f"attribute {attribute_name!r}"
+                    )
+            if (
+                isinstance(node, ast.Name)
+                and isinstance(node.ctx, ast.Load)
+                and node.id == "torch"
+            ):
+                outermost: ast.AST = node
+                while (
+                    isinstance(parents.get(outermost), ast.Attribute)
+                    and parents[outermost].value is outermost
+                ):
+                    outermost = parents[outermost]
+                torch_name = ast.unparse(outermost)
+                parent = parents.get(outermost)
+                is_call_target = (
+                    isinstance(parent, ast.Call) and parent.func is outermost
+                )
+                if torch_name in quantization_constructors and not (
+                    member.name == "__init__" and is_call_target
+                ):
+                    raise ValueError(f"{path} quantization constructors are only allowed in __init__")
+                if torch_name in observer_types:
+                    constructor = parents.get(parent)
+                    if not (member.name == "__init__"
+                            and isinstance(parent, ast.keyword) and parent.arg == "observer"
+                            and isinstance(constructor, ast.Call)
+                            and ast.unparse(constructor.func) in fake_quant_constructors):
+                        raise ValueError(f"{path} observer types are only allowed as fake-quant observers")
+                call_parts = torch_name.split(".")
+                is_operator_call = (
+                    is_call_target
+                    and is_operator(call_parts)
+                )
+                is_operator_argument = (
+                    not is_call_target
+                    and is_operator(call_parts)
+                    and isinstance(parent, ast.Call)
+                    and (
+                        outermost in parent.args
+                        or any(
+                            keyword.value is outermost for keyword in parent.keywords
+                        )
+                    )
+                )
+                if (
+                    torch_name not in allowed_torch_attributes
+                    or torch_name
+                    in {"torch.ops", "torch.sym_float", "torch.sym_not", "torch.sym_sum", qconfig_factory}
+                    and not is_call_target
+                ) and not (is_operator_call or is_operator_argument):
+                    raise ValueError(
+                        f"{path} graph method references unsupported torch value "
+                        f"{torch_name!r}"
+                    )
+            if isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(
+                node.ctx, (ast.Store, ast.Del)
+            ):
+                assignment = parents.get(node)
+                module_assignment = (
+                    member.name == "__init__"
+                    and isinstance(node, ast.Attribute)
+                    and isinstance(node.ctx, ast.Store)
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id == "self"
+                    and isinstance(assignment, ast.Assign)
+                    and isinstance(assignment.value, ast.Call)
+                    and (ast.unparse(assignment.value.func) == "torch.nn.Parameter"
+                         or is_module_init(assignment.value))
+                )
+                if not module_assignment:
+                    raise ValueError(
+                        f"{path} graph method cannot mutate attributes or subscripts"
+                    )
+            if isinstance(node, ast.Call):
+                call_name = ast.unparse(node.func)
+                call_parts = call_name.split(".")
+                if call_name in quantization_constructors:
+                    if (call_name in fake_quant_constructors and node.args
+                            or call_name in qat_constructors and len(node.args) > 2
+                            or any(isinstance(arg, ast.Starred) for arg in node.args)):
+                        raise ValueError(f"{path} quantization constructors require native positional arguments")
+                    for keyword in node.keywords:
+                        if keyword.arg is None:
+                            raise ValueError(f"{path} quantization constructors cannot unpack keywords")
+                        if call_name in fake_quant_constructors and keyword.arg == "observer":
+                            if ast.unparse(keyword.value) not in observer_types:
+                                raise ValueError(f"{path} quantization observer must be an approved public type")
+                        if call_name in qat_constructors and keyword.arg == "qconfig":
+                            if not (isinstance(keyword.value, ast.Call)
+                                    and ast.unparse(keyword.value.func) == qconfig_factory):
+                                raise ValueError(f"{path} QAT qconfig must use the default qconfig factory")
+                qconfig_call = call_name == qconfig_factory
+                if qconfig_call:
+                    keyword = parents.get(node)
+                    constructor = parents.get(keyword)
+                    if not (member.name == "__init__"
+                            and isinstance(keyword, ast.keyword) and keyword.arg == "qconfig"
+                            and isinstance(constructor, ast.Call)
+                            and ast.unparse(constructor.func) in qat_constructors
+                            and len(node.args) == 1 and not node.keywords
+                            and isinstance(node.args[0], ast.Constant)
+                            and isinstance(node.args[0].value, str)
+                            and node.args[0].value in {"fbgemm", "x86", "qnnpack", "onednn"}):
+                        raise ValueError(f"{path} unsupported default QAT qconfig factory arguments or context")
+                constructor_to_call = (
+                    member.name == "__init__"
+                    and is_constructor_to(node.func)
+                )
+                module_call = (
+                    member.name == "__init__" and call_name in module_constructors
+                    or member.name == "forward" and call_name in submodule_calls
+                )
+                if call_name not in allowed_calls and not is_operator(call_parts) and not constructor_to_call and not module_call and not qconfig_call:
+                    raise ValueError(
+                        f"{path} graph method contains unsupported call {call_name!r}"
+                    )
+
+    exec_globals: dict[str, Any] = {
+        "__builtins__": {
+            "__build_class__": builtins.__build_class__,
+            "super": builtins.super,
+            **scalar_builtins,
+        },
+        "__name__": "better_benchmark_graph",
+        "device": torch.device,
+        "fx": fx,
+        "inf": math.inf,
+        "nan": float("nan"),
+        # Native tensor construction imports storage types using the caller's builtins.
+        "tensor": lambda *args, **kwargs: torch.tensor(*args, **kwargs),
+        "torch": torch,
+    }
+    for attr in dir(torch.nn):
+        if not attr.startswith("_"):
+            exec_globals[attr] = getattr(torch.nn, attr)
+    exec_globals.update(child_classes or {})
+
+    def native_module_on_device(module_type, target_device, *args, **kwargs):
+        with torch.device(target_device):
+            return module_type(*args, **kwargs)
+
+    exec_globals["_native_module_on_device"] = native_module_on_device
+    class NativeModuleDeviceConstructors(ast.NodeTransformer):
+        """Construct on the target device without swapping fake module parameters."""
+
+        def visit_Call(self, node):
+            node = self.generic_visit(node)
+            if (is_constructor_to(node.func) and is_module_init(node)
+                    and len(node.args) == 1 and not node.keywords
+                    and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
+                constructor = node.func.value
+                if ast.unparse(constructor.func) in fake_quant_constructors:
+                    # FakeQuantize's **kwargs place only its observer on device.
+                    # Its own buffers still need the native .to() call.
+                    return node
+                if ast.unparse(constructor.func) in qat_constructors:
+                    constructor.args = [constructor.func, node.args[0], *constructor.args]
+                    constructor.func = ast.Name(id="_native_module_on_device", ctx=ast.Load())
+                    return ast.copy_location(constructor, node)
+                module_type = constructor_types[ast.unparse(constructor.func)]
+                parameters = inspect.signature(module_type).parameters
+                if "device" in parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+                    constructor.keywords = [kw for kw in constructor.keywords if kw.arg != "device"]
+                    constructor.keywords.append(ast.keyword(arg="device", value=node.args[0]))
+                    return ast.copy_location(constructor, node)
+            return node
+
+    graph_class = NativeModuleDeviceConstructors().visit(graph_class)
+    class_module = ast.fix_missing_locations(
+        ast.Module(body=[graph_class], type_ignores=[])
+    )
+    exec(compile(class_module, str(path), "exec"), exec_globals)
+    return exec_globals[graph_class.name]
+
+
 def load_full_graph_definition(
     graph_path: str | Path,
     symbol_bindings: dict[str, int] | None = None,
+    *,
+    allow_unbound: bool = False,
 ) -> FullGraphDefinition:
+    """Load a replay definition; allow_unbound retains templates for symbolic recapture."""
     import torch
     import torch.fx as fx
     import torch.nn
@@ -3114,33 +4031,17 @@ def load_full_graph_definition(
         sidecar.get("inputs"), annotation_inputs, sidecar.get("symbols"))
     _validate_sidecar_tensor_attrs(sidecar.get("tensor_attrs"), annotation_attrs)
 
-    exec_globals: dict[str, Any] = {"__builtins__": __builtins__}
-    for attr in dir(torch.nn):
-        if not attr.startswith("_"):
-            exec_globals[attr] = getattr(torch.nn, attr)
-    exec_globals.update({
-        "torch": torch,
-        "fx": fx,
-        "inf": math.inf,
-        "nan": float("nan"),
-        "device": torch.device,
-        "tensor": torch.tensor,
-    })
-
-    exec(compile(content, str(path), "exec"), exec_globals)
-
-    graph_cls = None
-    for name, value in exec_globals.items():
-        if (
-            isinstance(value, type)
-            and issubclass(value, torch.nn.Module)
-            and value is not torch.nn.Module
-            and name not in dir(torch.nn)
-        ):
-            graph_cls = value
-            break
-    if graph_cls is None:
-        raise RuntimeError(f"{path} does not define a torch.nn.Module graph class")
+    custom_ops = set()
+    for entry in (sidecar.get("replay_dependencies") or {}).get("custom_ops", []):
+        op = entry["op"]
+        if not isinstance(op, str) or op.count("::") != 1:
+            raise ValueError("invalid replay dependency operator name")
+        name = "torch.ops." + op.replace("::", ".")
+        if len(name.split(".")) not in {4, 5}:
+            raise ValueError("invalid replay dependency operator name")
+        custom_ops.add(name)
+        custom_ops.add(".".join(name.split(".")[:4]))
+    graph_cls = load_graph_class_from_source(content, path, custom_ops=frozenset(custom_ops))
 
     input_specs = sidecar.get("inputs") or annotation_inputs
     symbols = sidecar.get("symbols")
@@ -3170,14 +4071,19 @@ def load_full_graph_definition(
         }
         effective.update(symbol_bindings or {})
         missing = sorted(set(symbols) - set(effective))
-        if missing:
-            raise ValueError(
+        if missing and not allow_unbound:
+            raise UnboundGraphSymbolsError(
                 f"{path} needs explicit symbol_bindings for {missing}; "
                 "these unbacked symbols had no observed capture point")
-        validate_bindings(symbols, effective, sidecar.get("guards"))
-        input_specs = [
-            evaluate_spec(s, effective, symbols) for s in input_specs
-        ]
+        if missing:
+            from input_codec import _sympify_expr
+            guards = [guard for guard in sidecar.get("guards", [])
+                      if {symbol.name for symbol in _sympify_expr(guard, symbols).free_symbols} <= set(effective)]
+            validate_bindings({name: definition for name, definition in symbols.items() if name in effective},
+                              effective, guards)
+        else:
+            validate_bindings(symbols, effective, sidecar.get("guards"))
+            input_specs = [evaluate_spec(s, effective, symbols) for s in input_specs]
 
     return FullGraphDefinition(
         path=path,
@@ -3225,7 +4131,14 @@ def _is_float8_dtype(dtype) -> bool:
 
     return dtype in tuple(
         getattr(torch, name)
-        for name in ("float8_e4m3fn", "float8_e5m2")
+        for name in (
+            "float8_e4m3fn",
+            "float8_e4m3fnuz",
+            "float8_e4m3b11fnuz",
+            "float8_e5m2",
+            "float8_e5m2fnuz",
+            "float8_e8m0fnu",
+        )
         if hasattr(torch, name)
     )
 
@@ -3260,6 +4173,22 @@ def _effective_stride(
             raise ValueError(f"negative strides are unsupported: {result}")
         return result
     return _contiguous_stride(shape)
+
+
+def _validate_tensor_layout(
+    shape: tuple[int, ...],
+    stride: tuple[int, ...] | list[int] | None,
+    storage_offset: int,
+) -> None:
+    if any(dim < 0 for dim in shape):
+        raise ValueError("input shape dimensions must be non-negative")
+    if storage_offset < 0:
+        raise ValueError(f"storage_offset must be nonnegative, got {storage_offset}")
+    if stride is not None:
+        if len(stride) != len(shape):
+            raise ValueError("input stride rank does not match shape rank")
+        if any(step < 0 for step in stride):
+            raise ValueError("input strides must be non-negative")
 
 
 def _dense_storage_size(
@@ -3495,6 +4424,7 @@ def make_tensor_from_spec(spec: dict[str, Any], *, default_device: str = "cuda")
     stride = spec.get("stride")
     dev = _resolve_device(spec.get("device"), default_device)
     storage_offset = int(spec.get("storage_offset", 0) or 0)
+    _validate_tensor_layout(shape, stride, storage_offset)
     generator = _generation_spec(spec) or _default_generator_for_dtype(
         _normalize_dtype_name(spec.get("dtype", "float32")),
         shape,
@@ -3613,6 +4543,153 @@ def make_tensor_from_spec(spec: dict[str, Any], *, default_device: str = "cuda")
     ))
 
 
+def _alias_interval_layouts(input_specs, indices):
+    """Describe dense intervals, optionally repeated at a common row stride."""
+    active_layouts = []
+    quantum = 0
+    for index in indices:
+        spec = input_specs[index]
+        shape = tuple(spec.get("shape", ()))
+        strides = _effective_stride(shape, spec.get("stride"))
+        active = [(stride, size) for stride, size in zip(strides, shape) if stride and size > 1]
+        for stride, _ in active:
+            quantum = math.gcd(quantum, stride)
+        if 0 not in shape:
+            active_layouts.append((index, int(spec.get("storage_offset", 0) or 0), active))
+    quantum = quantum or 1
+    layouts = []
+    periods = set()
+    for index, offset, active in active_layouts:
+        width, period, count = 1, None, 1
+        for stride, size in sorted(active):
+            step = stride // quantum
+            if period is None and step <= width:
+                width += step * (size - 1)
+                continue
+            if period is None:
+                period = step
+                periods.add(period)
+            if step % period or step // period > count:
+                return None
+            count += (step // period) * (size - 1)
+        layouts.append((index, offset, width, period, count))
+    if len(periods) > 1:
+        return None
+    return quantum, next(iter(periods), 1), layouts
+
+
+def _alias_layout_rectangles(layout, quantum, period):
+    """Split a repeated interval or dense span into row/column rectangles."""
+    index, offset, width, repeated, count = layout
+    start, residue = divmod(offset, quantum)
+    row, column = divmod(start, period)
+    first = min(width, period - column)
+    rectangles = [(row, row + count, column, column + first, index)]
+    if repeated is not None:
+        if first < width:
+            rectangles.append((row + 1, row + count + 1, 0, width - first, index))
+    else:
+        rows, tail = divmod(width - first, period)
+        if rows:
+            rectangles.append((row + 1, row + rows + 1, 0, period, index))
+        if tail:
+            rectangles.append((row + rows + 1, row + rows + 2, 0, tail, index))
+    return residue, rectangles
+
+
+def _alias_layout_regions(input_specs, indices):
+    """Partition regular layouts into compact strided storage views."""
+    described = _alias_interval_layouts(input_specs, indices)
+    if described is None:
+        return None
+    quantum, period, layouts = described
+    rectangles = {}
+    for layout in layouts:
+        residue, spans = _alias_layout_rectangles(layout, quantum, period)
+        rectangles.setdefault(residue, []).extend(spans)
+    regions = []
+    for residue, spans in rectangles.items():
+        rows = sorted({point for low, high, _, _, _ in spans for point in (low, high)})
+        for low, high in zip(rows, rows[1:]):
+            active = [(left, right, index) for start, end, left, right, index in spans if start <= low and high <= end]
+            columns = sorted({point for left, right, _ in active for point in (left, right)})
+            for left, right in zip(columns, columns[1:]):
+                members = sorted({index for start, end, index in active if start <= left and right <= end})
+                if members:
+                    view = ((high - low, right - left), (period * quantum, quantum),
+                            (low * period + left) * quantum + residue)
+                    regions.append((view, members))
+    return regions
+
+
+def _layout_storage_positions(spec):
+    """Enumerate occupied storage elements without expanding the logical shape."""
+    import torch
+
+    shape = tuple(spec.get("shape", ()))
+    strides = _effective_stride(shape, spec.get("stride"))
+    footprint = torch.tensor([int(spec.get("storage_offset", 0) or 0)],
+                             dtype=torch.int64, device="cpu")
+    for size, stride in zip(shape, strides):
+        if size == 0:
+            return footprint[:0]
+        if size <= 1 or stride == 0:
+            continue
+        block = footprint
+        footprint = footprint[:0]
+        length = 1
+        offset = 0
+        # Deduplicate doubled groups of shifts before expanding them again.
+        while size:
+            if size & 1:
+                footprint = torch.cat((footprint, block + offset * stride)).unique()
+                offset += length
+            size //= 2
+            if size:
+                block = torch.cat((block, block + length * stride)).unique()
+                length *= 2
+    return footprint
+
+
+def _alias_generation_regions(input_specs, indices):
+    """Partition concrete layout footprints without inspecting fake tensors."""
+    import torch
+    from torch._subclasses.fake_tensor import unset_fake_temporarily
+
+    regions = _alias_layout_regions(input_specs, indices)
+    if regions is not None:
+        return regions
+    footprint_bound = 0
+    for index in indices:
+        spec = input_specs[index]
+        shape = tuple(spec.get("shape", ()))
+        strides = _effective_stride(shape, spec.get("stride"))
+        count = math.prod(size if stride else min(size, 1) for size, stride in zip(shape, strides))
+        span = 1 + sum(stride * (size - 1) for size, stride in zip(shape, strides)) if count else 0
+        footprint_bound += min(count, span)
+    if footprint_bound > 1_000_000:
+        raise ValueError("complex aliased layouts requiring over 1000000 enumerated elements are unsupported")
+    with unset_fake_temporarily():
+        regions = []
+        for index in indices:
+            footprint = _layout_storage_positions(input_specs[index])
+            remaining = footprint
+            updated = []
+            for previous, members in regions:
+                shared = torch.isin(previous, footprint, assume_unique=True)
+                outside = previous[~shared]
+                overlap = previous[shared]
+                if outside.numel():
+                    updated.append((outside, members))
+                if overlap.numel():
+                    updated.append((overlap, members + [index]))
+                remaining = remaining[~torch.isin(remaining, previous, assume_unique=True)]
+            if remaining.numel():
+                updated.append((remaining, [index]))
+            regions = updated
+        return regions
+
+
 def make_inputs_from_full_graph_specs(
     input_specs: list[dict[str, Any]],
     *,
@@ -3646,22 +4723,154 @@ def make_inputs_from_full_graph_specs(
             if spec.get("storage_nbytes") is None:
                 group_capacity[group] = max(group_capacity.get(group, 0), _extent_nbytes(spec))
 
-    inputs = []
+    inputs: list[Any] = [None] * len(input_specs)
+    alias_groups: dict[Any, list[int]] = {}
+    for index, spec in enumerate(input_specs):
+        if spec.get("kind") == "tensor":
+            _validate_tensor_layout(
+                tuple(spec.get("shape", ())),
+                spec.get("stride"),
+                int(spec.get("storage_offset", 0) or 0),
+            )
+            if spec.get("alias_group") is not None:
+                group = spec["alias_group"]
+                if not isinstance(group, int) or isinstance(group, bool) or group < 0:
+                    raise ValueError(f"invalid alias_group {group!r} for input {spec.get('name')!r}")
+                required = _extent_nbytes(spec)
+                if required > group_capacity[group]:
+                    raise ValueError(
+                        f"alias_group {group} view {spec.get('name')!r} requires "
+                        f"{required} bytes but capture recorded {group_capacity[group]}"
+                    )
+                alias_groups.setdefault(group, []).append(index)
+
+    for group, indices in alias_groups.items():
+        if len(indices) == 1:
+            continue
+        if any(input_specs[index].get("exact") for index in indices):
+            raise ValueError("exact values for aliased full graph inputs are unsupported")
+        if len(group_dtypes[group]) > 1:
+            continue
+        first = input_specs[indices[0]]
+        dtype = _normalize_dtype_name(first.get("dtype", "float32"))
+        device = _normalize_device_name(first.get("device"))
+        element_size = _torch_dtype(dtype).itemsize
+        recorded = group_capacity[group]
+        if recorded % element_size:
+            raise ValueError(f"alias_group {group} capacity is not divisible by dtype size")
+        storage_size = recorded // element_size
+        for index in indices:
+            spec = input_specs[index]
+            if _normalize_dtype_name(spec.get("dtype", "float32")) != dtype:
+                raise ValueError("aliased full graph inputs must have the same dtype")
+            if _normalize_device_name(spec.get("device")) != device:
+                raise ValueError("aliased full graph inputs must have the same device")
+            if _extent_nbytes(spec) > recorded:
+                raise ValueError(f"alias_group {group} view exceeds recorded capacity")
+        storage = torch.zeros((storage_size,), dtype=_torch_dtype(dtype),
+                              device=_resolve_device(first.get("device"), default_device))
+        generators = [
+            _generation_spec(input_specs[index])
+            or _default_generator_for_dtype(dtype, tuple(input_specs[index].get("shape", ())))
+            for index in indices
+        ]
+        if all(gen == generators[0] for gen in generators) and generators[0].get("kind") not in {"permutation", "runs"}:
+            regions = [(None, indices)]
+        else:
+            regions = _alias_generation_regions(input_specs, indices)
+        layout_generated = {}
+        for positions, members in regions:
+            gens = [
+                _generation_spec(input_specs[index])
+                or _default_generator_for_dtype(dtype, tuple(input_specs[index].get("shape", ())))
+                for index in members
+            ]
+            gen = gens[0]
+            if all(g.get("kind") in {"index", "randint", "constant"} for g in gens):
+                ranges = [g for g in gens if g.get("kind") != "constant"]
+                constants = [g.get("value", 0) for g in gens if g.get("kind") == "constant"]
+                low = max((int(g.get("low", 0)) for g in ranges), default=0)
+                high = min((int(g.get("high", 100)) for g in ranges), default=1)
+                if constants:
+                    value = constants[0]
+                    if any(c != value for c in constants) or ranges and not low <= value < high:
+                        raise ValueError("aliased full graph inputs have incompatible generators")
+                    gen = {"kind": "constant", "value": value}
+                else:
+                    if high <= low:
+                        raise ValueError("aliased full graph inputs have no common generation range")
+                    gen = {"kind": "index", "low": low, "high": high}
+            elif any(g != gen for g in gens[1:]):
+                raise ValueError("aliased full graph inputs have incompatible generators")
+            storage_spec = dict(input_specs[members[0]])
+            storage_spec.update({"alias_group": None, "exact": False, "gen": gen, "storage_nbytes": recorded})
+            preserve_layout = len(members) == 1 or gen.get("kind") in {"permutation", "runs"}
+            if preserve_layout:
+                layouts = []
+                for index in members:
+                    spec = input_specs[index]
+                    shape = tuple(spec.get("shape", ()))
+                    layouts.append((shape, _effective_stride(shape, spec.get("stride")),
+                                    int(spec.get("storage_offset", 0) or 0)))
+                if any(layout != layouts[0] for layout in layouts[1:]):
+                    raise ValueError(f"aliased {gen.get('kind')} inputs with different layouts are unsupported")
+            else:
+                storage_spec.update({"shape": (storage_size,), "storage_offset": 0, "stride": (1,)})
+            storage_spec.pop("data", None)
+            reuse_layout = gen.get("kind") in {"permutation", "runs"}
+            generated = layout_generated.get(members[0]) if reuse_layout else None
+            if generated is None:
+                generated = make_tensor_from_spec(storage_spec, default_device=default_device)
+                if preserve_layout:
+                    generated = generated.as_strided((storage_size,), (1,), 0)
+                if reuse_layout:
+                    layout_generated[members[0]] = generated
+            if positions is None:
+                storage.copy_(generated)
+            elif isinstance(positions, tuple):
+                shape, stride, offset = positions
+                storage.as_strided(shape, stride, offset).copy_(generated.as_strided(shape, stride, offset))
+            else:
+                storage_bytes = storage.view(torch.uint8).view(-1, element_size)
+                generated_bytes = generated.view(torch.uint8).view(-1, element_size)
+                storage_bytes[positions] = generated_bytes[positions]
+        for index in indices:
+            spec = input_specs[index]
+            inputs[index] = _view_storage(
+                storage,
+                tuple(spec.get("shape", ())),
+                spec.get("stride"),
+                int(spec.get("storage_offset", 0) or 0),
+            )
+
     group_storage: dict[Any, tuple[torch.Tensor, int, torch.device]] = {}
-    for spec in input_specs:
+    for index, spec in enumerate(input_specs):
+        if inputs[index] is not None:
+            continue
         kind = spec.get("kind")
         if kind == "symfloat":
-            inputs.append(float(spec.get("value", 1.0)))
+            inputs[index] = float(spec.get("value", 1.0))
             continue
         if kind == "symint":
-            inputs.append(int(spec.get("value", 32)))
+            inputs[index] = int(spec.get("value", 32))
         elif kind == "scalar":
-            inputs.append(spec.get("value", 1))
+            inputs[index] = spec.get("value", 1)
+        elif kind == "generator":
+            import torch
+
+            device_type = spec.get("device_type", "cpu")
+            device_index = int(spec.get("device_index", 0))
+            if device_type == "cuda" and not torch.cuda.is_available():
+                device_type = "cpu"
+                device_index = 0
+            inputs[index] = torch.Generator(
+                device=torch.device(device_type, device_index)
+            )
         elif kind == "tensor":
             group = spec.get("alias_group")
-            if group is None:
-                inputs.append(make_tensor_from_spec(
-                    spec, default_device=default_device))
+            if group is None or len(alias_groups.get(group, [])) == 1:
+                inputs[index] = make_tensor_from_spec(
+                    spec, default_device=default_device)
                 continue
             if (not isinstance(group, int) or isinstance(group, bool)
                     or group < 0):
@@ -3704,10 +4913,10 @@ def make_inputs_from_full_graph_specs(
                 raise ValueError(
                     f"alias_group {group} view {spec.get('name')!r} requires "
                     f"{required} bytes but capture recorded {recorded}")
-            inputs.append(_view_storage(
-                typed, shape, stride, offset))
+            inputs[index] = _view_storage(
+                typed, shape, stride, offset)
         else:
-            inputs.append(1)
+            inputs[index] = 1
     return tuple(inputs)
 
 
@@ -3716,14 +4925,20 @@ def instantiate_full_graph(
     *,
     default_device: str = "cuda",
 ):
+    import torch
+
     instance = definition.graph_cls()
     for attr_name, spec in definition.tensor_attrs.items():
-        if hasattr(instance, attr_name):
+        parent_path, _, name = attr_name.rpartition(".")
+        owner = instance.get_submodule(parent_path) if parent_path else instance
+        current = getattr(owner, name, None)
+        if current is not None and not spec.get("exact"):
             continue
-        instance.register_buffer(
-            attr_name,
-            make_tensor_from_spec(spec, default_device=default_device),
-        )
+        value = make_tensor_from_spec(spec, default_device=default_device)
+        if isinstance(current, torch.nn.Parameter):
+            owner.register_parameter(name, torch.nn.Parameter(value, requires_grad=current.requires_grad))
+        else:
+            owner.register_buffer(name, value)
     return instance
 
 
