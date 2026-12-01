@@ -701,7 +701,7 @@ class GraphModule(torch.nn.Module):
         s1: "Sym(s1)",
         s2: "Sym(s2)",
         x: "f32[s0, s1, s2][s1*s2, s2, 1]cpu",
-        y: "f32[s0*s1, s2][s2, 1]cpu",
+        y: "f32[FloorDiv(s0*s1, 1), s2][s2, 1]cpu",
     ):
         return (x, y)
 '''
@@ -1135,7 +1135,9 @@ def test_capture_hook_names_the_source_graph_when_it_is_not_saved():
     ]
 
 
-def test_capture_hook_names_no_graph_when_saving_it_fails():
+def test_capture_hook_removes_graph_when_saving_it_fails():
+    import pytest
+
     graph = torch.fx.Graph()
     x = graph.placeholder("x")
     x.meta["val"] = torch.empty(4, dtype=torch.float32)
@@ -1152,12 +1154,10 @@ def test_capture_hook_names_no_graph_when_saving_it_fails():
         state = _CaptureState(
             str(Path(tmp) / "capture"), graph_dir=str(Path(tmp) / "graphs"), validate=False
         )
-        state.process_graph(gm)
-        state.finalize()
-        payload = json.loads((Path(tmp) / "capture" / "index.json").read_text())
-
-    (entry,) = payload["captured"]
-    assert entry["occurrence_sources"] == [{"source_node_names": ["relu_default"]}]
+        with pytest.raises(OSError, match="disk full"):
+            state.process_graph(gm)
+        if list((Path(tmp) / "graphs").iterdir()):
+            raise AssertionError("failed capture left graph artifacts")
 
 
 def test_make_inputs_safely_handles_legacy_bool_randn():

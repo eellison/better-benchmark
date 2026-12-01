@@ -20,7 +20,21 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import torch
 
 import recapture_full_graphs as recapture
-from ingest_tlparse import load_graph_module
+from full_graph_harness import load_graph_class_from_source
+from ingest_tlparse import (
+    _evaluate_int_expression,
+    _parse_input_shapes_from_reader,
+    load_graph_module,
+)
+from capture_hook import _CaptureState
+from full_graph_harness import load_full_graph_sidecar
+from torch.testing._internal.common_device_type import dtypes, instantiate_device_type_tests
+from torch.testing._internal.common_utils import (
+    instantiate_parametrized_tests,
+    parametrize,
+    run_tests,
+    TestCase,
+)
 from saved_graph_replay import (
     _build_symbolic_inputs,
     _sidecar_symbol_definitions,
@@ -109,7 +123,719 @@ def _without_sources(shapes: dict) -> dict:
     return shapes
 
 
-class RecaptureFullGraphsTests(unittest.TestCase):
+@instantiate_parametrized_tests
+class RecaptureFullGraphsTests(TestCase):
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    @parametrize("symbolic_stride", [False, True])
+    @parametrize("symbolic_mod", [False, True])
+    def test_paired_symbolic_graph_survives_capture_and_new_binding(self, tracing_mode, symbolic_stride, symbolic_mod):
+        from full_graph_harness import load_full_graph, load_full_graph_definition
+
+        shape = (4, 3) if symbolic_stride else (3, 4)
+        stride = (3, 1) if symbolic_stride else (4, 1)
+        observed = 7 if symbolic_mod else 3
+        dim_expr = "n % 4" if symbolic_mod else "n"
+        symbol_expr = "PythonMod(s24, 4)" if symbolic_mod else "s24"
+        view = f"[4, {dim_expr}]" if symbolic_stride else f"[{dim_expr}, 4]"
+        annotation = f"f32[4, {symbol_expr}][{symbol_expr}, 1]cpu" if symbolic_stride else f"f32[{symbol_expr}, 4][4, 1]cpu"
+        runnable = f"""
+class Repro(torch.nn.Module):
+    def forward(self, n, x):
+        return (torch.ops.aten.view.default(x, {view}),)
+def load_args(reader):
+    buf0 = reader.storage("buf0", torch.float32, 48)
+    reader.symint({observed}, expr="s24")  # n
+    reader.tensor(buf0, {shape}, {stride})  # x
+"""
+        annotations = f"""
+class GraphModule(torch.nn.Module):
+    def forward(self, n: "Sym(s24)", x: "{annotation}"):
+        return (torch.ops.aten.view.default(x, {view}),)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph_path = root / "fx_graph_runnable.txt"
+            annotation_path = root / "inductor_post_grad_graph.txt"
+            graph_path.write_text(runnable)
+            annotation_path.write_text(annotations)
+            gm = load_graph_module(graph_path, annotation_path=annotation_path,
+                                   tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"),
+                                  validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            captured = load_full_graph_definition(saved)
+            self.assertEqual(captured.input_specs[0]["value"], observed)
+            sidecar = load_full_graph_sidecar(saved)
+            self.assertEqual(sidecar["roundtrip"], "ok")
+            size = 2 if tracing_mode == "symbolic" else observed
+            dim = size % 4 if symbolic_mod else size
+            definition = load_full_graph_definition(saved, symbol_bindings={"s24": size})
+            instance, inputs, definition = load_full_graph(definition, default_device="cpu")
+            self.assertEqual(inputs[0], size)
+            self.assertEqual(inputs[1].shape, (4, dim) if symbolic_stride else (dim, 4))
+            self.assertEqual(instance(*inputs)[0], inputs[1])
+            if symbolic_stride:
+                self.assertEqual(inputs[1].stride(), (dim, 1))
+            if tracing_mode == "symbolic":
+                self.assertIn("s24", sidecar["symbols"])
+            else:
+                self.assertFalse(sidecar.get("captured_dynamic"))
+
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    def test_native_paired_lambda_graph_survives_capture(self, tracing_mode):
+        from full_graph_harness import load_full_graph
+        from torch._dynamo.repro.after_aot import save_graph_repro
+        from torch.fx.experimental.proxy_tensor import make_fx
+
+        example = torch.ones(2)
+        original = make_fx(lambda x: x + 1)(example)
+        annotations = original.print_readable(print_output=False, include_stride=True, include_device=True)
+        self.assertIn("class <lambda>", annotations)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runnable = root / "runnable.txt"
+            with runnable.open("w") as source:
+                save_graph_repro(source, original, (example,), "inductor")
+            annotation = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(runnable, annotation_path=annotation, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(inputs[0].shape, (2,))
+            self.assertEqual(instance(*inputs)[0], original(*inputs)[0])
+            self.assertEqual(load_full_graph_sidecar(saved)["roundtrip"], "ok")
+
+    @parametrize("pairing", ["frozen", "reordered"])
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    def test_paired_signature_preserves_reader_symbol_bindings(self, pairing, tracing_mode):
+        from full_graph_harness import load_full_graph
+
+        source = """s24 = 7
+class Repro(torch.nn.Module):
+    def forward(self, weight, x):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    weight_buf = reader.storage("weight_buf", torch.float32, 4)
+    reader.tensor(weight_buf, (1,), (1,))  # weight
+    x_buf = reader.storage("x_buf", torch.float32, 48)
+    reader.tensor(x_buf, (3, 4), (4, 1))  # x
+"""
+        weight = ', weight: "f32[1][1]cpu"' if pairing == "reordered" else ""
+        annotations = f"""class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[PythonMod(s24, 4), 4][4, 1]cpu"{weight}):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runnable = _write(root / "runnable.txt", source)
+            annotation = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(runnable, annotation_path=annotation, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(inputs[0].shape, (3, 4))
+            self.assertEqual(instance(*inputs)[0], inputs[0] + 1)
+            sidecar = load_full_graph_sidecar(saved)
+            if tracing_mode == "symbolic":
+                self.assertEqual(sidecar["symbols"]["s24"]["hint"], 7)
+            self.assertEqual(sidecar["roundtrip"], "ok")
+
+    def test_paired_stride_only_symbol_survives_capture(self):
+        from full_graph_harness import load_full_graph, load_full_graph_definition
+
+        runnable = """
+class Repro(torch.nn.Module):
+    def forward(self, x):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    buf0 = reader.storage("buf0", torch.float32, 80)
+    reader.tensor(buf0, (3, 4), (8, 1))  # x
+"""
+        annotations = """
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[3, 4][s24, 1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph_path = _write(root / "runnable.txt", runnable)
+            annotation_path = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(graph_path, annotation_path=annotation_path, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            self.assertTrue(gm.meta["better_benchmark_captured_dynamic"])
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            definition = load_full_graph_definition(saved, symbol_bindings={"s24": 7})
+            instance, inputs, definition = load_full_graph(definition, default_device="cpu")
+            self.assertEqual(inputs[0].stride(), (7, 1))
+            self.assertEqual(instance(*inputs)[0], inputs[0] + 1)
+            self.assertEqual(load_full_graph_sidecar(saved)["roundtrip"], "ok")
+
+    @parametrize("observed", [0, 1, 2])
+    @parametrize("scalar_input", [False, True])
+    @parametrize("bounded", [False, True])
+    def test_symbolic_size_boundaries_preserve_observed_points(self, observed, scalar_input, bounded):
+        from full_graph_harness import load_full_graph
+        from input_codec import _symbol_point_value
+
+        parameter = "n, " if scalar_input else ""
+        annotated = 'n: "Sym(s24)", ' if scalar_input else ""
+        shape = "n" if scalar_input else "torch.ops.aten.sym_size.int(x, 0)"
+        reader_scalar = f'    reader.symint({observed}, expr="s24")  # n' if scalar_input else ""
+        operation = (f"torch.ops.aten.sum.default(x) + torch.sym_max({shape}, 1)" if bounded
+                     else f"torch.ops.aten.view.default(x, [{shape}, 3])")
+        source = f"""
+class Repro(torch.nn.Module):
+    def forward(self, {parameter}x):
+        return ({operation},)
+def load_args(reader):
+    buf0 = reader.storage("buf0", torch.float32, {observed * 12})
+{reader_scalar}
+    reader.tensor(buf0, ({observed}, 3), (3, 1))  # x
+"""
+        annotations = f"""
+class GraphModule(torch.nn.Module):
+    def forward(self, {annotated}x: "f32[s24, 3][3, 1]cpu"):
+        return ({operation},)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runnable = _write(root / "runnable.txt", source)
+            annotation = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(runnable, annotation_path=annotation, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            probe = torch.ones(observed, 3)
+            probe_args = (observed, probe) if scalar_input else (probe,)
+            self.assertEqual(gm(*probe_args)[0], probe.sum() + max(observed, 1) if bounded else probe)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(inputs[-1].shape, (observed, 3))
+            if scalar_input:
+                self.assertEqual(inputs[0], observed)
+            self.assertEqual(instance(*inputs)[0], inputs[-1].sum() + max(observed, 1) if bounded else inputs[-1])
+            sidecar = load_full_graph_sidecar(saved)
+            self.assertEqual(_symbol_point_value(sidecar["symbols"]["s24"]), observed)
+            self.assertLessEqual(sidecar["symbols"]["s24"]["range"][0], observed)
+            self.assertEqual(sidecar["roundtrip"], "ok")
+
+    @parametrize("observed", [-3, 0, 1, 2])
+    @parametrize("bounded", [False, True])
+    def test_symbolic_scalar_observations_preserve_signed_values(self, observed, bounded):
+        from full_graph_harness import load_full_graph
+
+        factor = "torch.sym_max(n, 1)" if bounded else "n"
+        source = f"""
+class Repro(torch.nn.Module):
+    def forward(self, n, x):
+        return (torch.ops.aten.mul.Tensor(x, {factor}),)
+def load_args(reader):
+    reader.symint({observed}, expr="s24")  # n
+    buf0 = reader.storage("buf0", torch.float32, 24)
+    reader.tensor(buf0, (2, 3), (3, 1))  # x
+"""
+        annotations = f"""
+class GraphModule(torch.nn.Module):
+    def forward(self, n: "Sym(s24)", x: "f32[2, 3][3, 1]cpu"):
+        return (torch.ops.aten.mul.Tensor(x, {factor}),)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runnable = _write(root / "runnable.txt", source)
+            annotation = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(runnable, annotation_path=annotation, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            probe = torch.ones(2, 3)
+            self.assertEqual(gm(observed, probe)[0], probe * (max(observed, 1) if bounded else observed))
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(inputs[0], observed)
+            self.assertEqual(instance(*inputs)[0], inputs[1] * (max(observed, 1) if bounded else observed))
+            self.assertEqual(load_full_graph_sidecar(saved)["roundtrip"], "ok")
+
+    @parametrize("observed", [0, 1, 2])
+    def test_paired_empty_strided_tensor_keeps_recorded_capacity(self, observed):
+        from full_graph_harness import load_full_graph
+        from input_codec import _symbol_point_value, evaluate_symbolic_entry, spec_from_compact
+
+        capacity = max(12, 4 * (10 * (observed - 1) + 3))
+        source = f'''class Repro(torch.nn.Module):
+    def forward(self, x):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    buf = reader.storage("buf", torch.float32, {capacity})
+    reader.tensor(buf, ({observed}, 3), (10, 1))  # x
+'''
+        annotations = '''class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[s0, 3][10, 1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph = _write(root / "runnable.py", source)
+            paired = _write(root / "annotations.py", annotations)
+            gm = load_graph_module(graph, annotation_path=paired, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(inputs[0].shape, (observed, 3))
+            self.assertEqual(inputs[0].stride(), (10, 1))
+            self.assertEqual(inputs[0].untyped_storage().nbytes(), capacity)
+            self.assertEqual(instance(*inputs)[0], inputs[0] + 1)
+            self.assertIsNotNone(load_graph_module(Path(saved), tracing_mode="symbolic"))
+            partitions = _CaptureState(str(root / "partitions"), validate=False)
+            partitions.process_graph(gm)
+            self.assertEqual(len(partitions.captured), 1)
+            entry = partitions.captured[0]
+            bindings = {name: _symbol_point_value(value) for name, value in entry["symbols"].items()}
+            spec = spec_from_compact(evaluate_symbolic_entry(entry["inputs"][0], bindings))
+            self.assertEqual(spec["shape"], [observed, 3])
+
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    @parametrize("pairing", ["reordered", "frozen", "frozen_all", "known_attr"])
+    def test_paired_post_grad_signature_controls_ingestion(self, tracing_mode, pairing):
+        from full_graph_harness import load_full_graph
+
+        constructor = """
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("_frozen_param0", tensor([[2., 2., 2., 2.], [2., 2., 2., 2.], [2., 2., 2., 2.]]))
+""" if pairing == "known_attr" else ""
+        source = f"""
+class Repro(torch.nn.Module):
+{constructor}
+    def forward(self, weight, x):
+        return (torch.ops.aten.mm.default(x, weight),)
+def load_args(reader):
+    weight_buf = reader.storage("weight_buf", torch.float32, 48)
+    x_buf = reader.storage("x_buf", torch.float32, 24)
+    reader.tensor(weight_buf, (3, 4), (4, 1))  # weight
+    reader.tensor(x_buf, (2, 3), (3, 1))  # x
+"""
+        if pairing == "reordered":
+            forward = """
+    def forward(self, x: "f32[2, 3][3, 1]cpu", weight: "f32[3, 4][4, 1]cpu"):
+        return (torch.ops.aten.mm.default(x, weight),)
+"""
+        else:
+            parameter = '' if pairing == "frozen_all" else ', x: "f32[2, 3][3, 1]cpu"'
+            frozen_x = '        x: "f32[2, 3][3, 1]cpu" = self._frozen_param1' if pairing == "frozen_all" else ""
+            forward = f"""
+    def forward(self{parameter}):
+{frozen_x}
+        weight: "f32[3, 4][4, 1]cpu" = self._frozen_param0
+        return (torch.ops.aten.mm.default(x, weight),)
+"""
+        annotations = """class GraphModule(torch.nn.Module):
+""" + forward
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runnable = _write(root / "runnable.txt", source)
+            annotation = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(runnable, annotation_path=annotation, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            names = [spec["name"] for spec in definition.input_specs]
+            if pairing == "reordered":
+                self.assertEqual(names, ["x", "weight"])
+                expected = inputs[0] @ inputs[1]
+            elif pairing == "frozen_all":
+                self.assertEqual(inputs, ())
+                expected = torch.zeros(2, 4)
+            else:
+                self.assertEqual(names, ["x"])
+                value = 2 if pairing == "known_attr" else 0
+                expected = inputs[0] @ torch.full((3, 4), value, dtype=torch.float32)
+            self.assertEqual(instance(*inputs)[0], expected)
+            self.assertEqual(load_full_graph_sidecar(saved)["roundtrip"], "ok")
+
+            recaptured = load_graph_module(Path(saved), tracing_mode=tracing_mode)
+            self.assertIsNotNone(recaptured)
+            resaved = state.capture_full_graph(recaptured, validate_partitions=False)
+            replay, replay_inputs, replay_definition = load_full_graph(resaved, default_device="cpu")
+            if pairing == "known_attr":
+                self.assertEqual(replay(*replay_inputs)[0], replay_inputs[0] @ torch.full((3, 4), 2.))
+
+    @parametrize("layout", ["sparse", "overlapping", "contiguous", "tiled"])
+    def test_alias_footprints_bound_real_cpu_allocations(self, layout):
+        from full_graph_harness import make_inputs_from_full_graph_specs
+        from torch.utils._python_dispatch import TorchDispatchMode
+        from torch._guards import detect_fake_mode
+        from math import prod
+
+        allocation_limit = 20_000 if layout == "overlapping" else 16
+
+        class RejectLargeRealAllocations(TorchDispatchMode):
+            def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+                factories = {"aten::zeros", "aten::empty", "aten::empty_strided", "aten::full", "aten::arange"}
+                if detect_fake_mode() is None and func._schema.name in factories:
+                    device = (kwargs or {}).get("device")
+                    if device is None or torch.device(device).type == "cpu":
+                        count = prod(args[0]) if isinstance(args[0], (tuple, list)) else int(args[0])
+                        if count > allocation_limit:
+                            raise AssertionError(f"unexpected large real allocation: {func}, {args[0]}")
+                result = func(*args, **(kwargs or {}))
+                if isinstance(result, torch.Tensor) and not isinstance(result, torch._subclasses.fake_tensor.FakeTensor) and result.device.type == "cpu" and result.numel() > allocation_limit:
+                    raise AssertionError(f"unexpected large real allocation: {func}, {result.shape}")
+                return result
+
+        specs = [{"kind": "tensor", "name": f"x{offset}", "shape": [2],
+                  "stride": [1_000_000_000], "storage_offset": offset,
+                  "dtype": "int64", "device": "cpu", "alias_group": 0,
+                  "generator": {"kind": "constant", "value": offset}}
+                 for offset in (0, 1)]
+        specs[1]["stride"] = [1_000_000_002]
+        if layout == "overlapping":
+            specs[0].update(shape=[1_000, 1_000], stride=[2, 3], storage_nbytes=40_000)
+            specs[1].update(shape=[1], stride=[1], storage_offset=4_999, storage_nbytes=40_000)
+        elif layout == "contiguous":
+            for index, spec in enumerate(specs):
+                spec.update(shape=[1_000_000_000], stride=[1], storage_offset=index * 1_000_000_000,
+                            storage_nbytes=16_000_000_000)
+        elif layout == "tiled":
+            for index, spec in enumerate(specs):
+                spec.update(shape=[16_384, 16_384], stride=[32_768, 1], storage_offset=index * 16_384,
+                            storage_nbytes=4_294_967_296)
+        from roundtrip_validation import fake_tensor_ctx
+
+        with fake_tensor_ctx():
+            with RejectLargeRealAllocations():
+                inputs = make_inputs_from_full_graph_specs(specs, default_device="cpu")
+            self.assertEqual(inputs[0].stride(), tuple(specs[0]["stride"]))
+            self.assertEqual(inputs[1].storage_offset(), specs[1]["storage_offset"])
+
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    @parametrize("paired", [False, True])
+    @parametrize("scalar_input", [False, True])
+    def test_symbolic_reader_offsets_survive_capture(self, tracing_mode, paired, scalar_input):
+        from full_graph_harness import load_full_graph, load_full_graph_definition
+
+        scalar_param = "offset, " if scalar_input else ""
+        reader_scalar = '    reader.symint(2, expr="s24")  # offset' if scalar_input else ""
+        source = f"""s24 = 2
+class Repro(torch.nn.Module):
+    def forward(self, {scalar_param}x):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    buf0 = reader.storage("buf0", torch.float32, 32)
+{reader_scalar}
+    reader.tensor(buf0, (2,), (1,), storage_offset=s24)  # x
+"""
+        annotated_param = 'offset: "Sym(s24)", ' if scalar_input else ""
+        annotations = f"""
+class GraphModule(torch.nn.Module):
+    def forward(self, {annotated_param}x: "f32[2][1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph_path = _write(root / "runnable.txt", source)
+            annotation_path = _write(root / "annotations.txt", annotations) if paired else None
+            gm = load_graph_module(graph_path, annotation_path=annotation_path, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            offset = 4 if tracing_mode == "symbolic" else 2
+            definition = load_full_graph_definition(saved, symbol_bindings={"s24": offset})
+            instance, inputs, definition = load_full_graph(definition, default_device="cpu")
+            self.assertEqual(inputs[-1].storage_offset(), offset)
+            self.assertEqual(inputs[-1].untyped_storage().nbytes(), 32)
+            self.assertEqual(instance(*inputs)[0], inputs[-1] + 1)
+            if scalar_input:
+                self.assertEqual(inputs[0], offset)
+            self.assertEqual(load_full_graph_sidecar(saved)["roundtrip"], "ok")
+
+    @parametrize("transposed", [False, True])
+    def test_paired_tensor_attributes_survive_capture_and_recapture(self, transposed):
+        annotation = "f32[2, 3][1, 2]cpu" if transposed else "f32[2]"
+        source = f"""
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "{annotation}"):
+        frozen: "{annotation}" = self._frozen_param0
+        return (torch.ops.aten.add.Tensor(x, frozen),)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph_path = root / "graph.txt"
+            graph_path.write_text(source)
+            gm = load_graph_module(graph_path, annotation_path=graph_path, tracing_mode="real")
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"),
+                                  validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            self.assertIsNotNone(load_graph_module(Path(saved)))
+            sidecar = load_full_graph_sidecar(saved)
+            self.assertIn("_frozen_param0", sidecar["tensor_attrs"])
+            if transposed:
+                self.assertEqual(sidecar["tensor_attrs"]["_frozen_param0"]["stride"], [1, 2])
+                self.assertEqual(sidecar["tensor_attrs"]["_frozen_param0"]["device"], "cpu")
+            self.assertEqual(sidecar["roundtrip"], "ok")
+
+    @parametrize("function_name", [
+        "acos", "asin", "atan", "cos", "cosh", "log2", "sin", "sinh", "sqrt", "tan", "tanh", "abs", "round", "round_digits",
+    ])
+    def test_native_symbolic_math_runnable_survives_capture(self, function_name):
+        from torch.fx.experimental.proxy_tensor import make_fx
+        from torch._dynamo.repro.after_aot import save_graph_repro
+        from full_graph_harness import load_full_graph
+
+        if function_name in {"abs", "round", "round_digits"}:
+            function = abs if function_name == "abs" else round
+            call_name = "_operator_abs(" if function_name == "abs" else "round("
+        else:
+            function = getattr(torch, f"_sym_{function_name}")
+            call_name = f"torch._sym_{function_name}"
+
+        def model(x):
+            value = torch.sym_float(x.shape[0])
+            if function_name in {"acos", "asin"}:
+                value = value / 8
+            if function_name in {"abs", "round", "round_digits"}:
+                value = -value / 3
+            result = function(value, 1) if function_name == "round_digits" else function(value)
+            return (x * result,)
+
+        example = torch.ones(4)
+        original = make_fx(model, tracing_mode="symbolic")(example)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph_path = root / "runnable.txt"
+            with graph_path.open("w") as output:
+                save_graph_repro(output, original, (example,), "inductor")
+            self.assertIn(call_name, graph_path.read_text())
+            gm = load_graph_module(graph_path, tracing_mode="real")
+            self.assertIsNotNone(gm)
+            self.assertEqual(gm(example), model(example))
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(instance(*inputs), model(inputs[0]))
+            self.assertEqual(load_full_graph_sidecar(saved)["roundtrip"], "ok")
+
+    @parametrize("memory_format,shape", [
+        ("contiguous_format", (2, 3, 4, 5)),
+        ("channels_last", (2, 3, 4, 5)),
+        ("channels_last_3d", (2, 3, 4, 5, 6)),
+        ("preserve_format", (2, 3, 4, 5)),
+    ])
+    def test_loader_accepts_standard_memory_formats(self, memory_format, shape):
+        annotation = ", ".join(map(str, shape))
+        source = f"""
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[{annotation}]cpu"):
+        return torch.ops.aten.clone.default(x, memory_format=torch.{memory_format})
+"""
+        graph_cls = load_graph_class_from_source(source, Path("memory_format.py"))
+        x = torch.randn(shape)
+        expected = x.clone(memory_format=getattr(torch, memory_format))
+        result = graph_cls()(x)
+        self.assertEqual(result, expected)
+        self.assertEqual(result.stride(), expected.stride())
+
+    @parametrize("validate_partitions", [False, True])
+    def test_capture_data_dependent_output_shape(self, validate_partitions):
+        from torch.fx.experimental.proxy_tensor import make_fx
+
+        from full_graph_harness import instantiate_full_graph, load_full_graph_definition
+
+        x = torch.tensor([0.0, 2.0, 0.0, -1.0])
+        gm = make_fx(torch.nonzero, tracing_mode="real")(x)
+        with tempfile.TemporaryDirectory() as tmp:
+            state = _CaptureState(str(Path(tmp) / "capture"),
+                                  graph_dir=str(Path(tmp) / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=validate_partitions)
+            self.assertEqual(load_full_graph_sidecar(saved)["roundtrip"], "ok")
+            definition = load_full_graph_definition(saved)
+            instance = instantiate_full_graph(definition, default_device="cpu")
+            self.assertEqual(instance(x), torch.nonzero(x))
+            y = torch.ones(4)
+            self.assertEqual(instance(y), torch.nonzero(y))
+
+    def test_failed_validation_removes_written_artifacts(self):
+        from unittest.mock import patch
+
+        graph = torch.fx.Graph()
+        x = graph.placeholder("x")
+        x.meta["val"] = torch.empty(4, dtype=torch.float32)
+        out = graph.call_function(torch.ops.aten.relu.default, (x,))
+        out.meta["val"] = torch.empty(4, dtype=torch.float32)
+        graph.output(out)
+        gm = torch.fx.GraphModule({}, graph)
+        with tempfile.TemporaryDirectory() as tmp:
+            graph_dir = Path(tmp) / "graphs"
+            state = _CaptureState(str(Path(tmp) / "capture"),
+                                  graph_dir=str(graph_dir), validate=False)
+
+            def reject(graph_path, **kwargs):
+                path = Path(graph_path)
+                self.assertTrue(path.exists())
+                self.assertTrue(path.with_suffix(".meta.json").exists())
+                return {"status": "failed", "reason": "rejected graph"}
+
+            with patch("roundtrip_validation.run_write_gate", side_effect=reject):
+                with self.assertRaisesRegex(RuntimeError, "rejected graph"):
+                    state.capture_full_graph(gm)
+            self.assertEqual(list(graph_dir.iterdir()), [])
+
+    def test_disjoint_aliases_support_fake_input_construction(self):
+        from full_graph_harness import make_inputs_from_full_graph_specs
+        from roundtrip_validation import fake_tensor_ctx
+
+        specs = [
+            {"kind": "tensor", "name": f"x{i}", "shape": [4], "stride": [2],
+             "dtype": "int64", "device": "cpu", "alias_group": 0,
+             "storage_offset": i, "gen": {"kind": "constant", "value": i}}
+            for i in range(2)
+        ]
+        with fake_tensor_ctx():
+            inputs = make_inputs_from_full_graph_specs(specs, default_device="cpu")
+            self.assertEqual(inputs[0].shape, (4,))
+            self.assertEqual(inputs[1].shape, (4,))
+            self.assertEqual(inputs[0].stride(), (2,))
+            self.assertEqual(inputs[1].storage_offset(), 1)
+            self.assertEqual((inputs[0] + inputs[1]).shape, (4,))
+
+    def test_overlapping_alias_ranges_intersect_only_on_shared_elements(self):
+        from full_graph_harness import make_inputs_from_full_graph_specs
+
+        specs = [
+            {"kind": "tensor", "name": f"x{i}", "shape": [4], "stride": [1],
+             "dtype": "int64", "device": "cpu", "alias_group": 0,
+             "storage_offset": i * 2, "storage_nbytes": 64,
+             "gen": {"kind": "index", "low": low, "high": high}}
+            for i, (low, high) in enumerate([(0, 2), (0, 4), (2, 4)])
+        ]
+        a, b, c = make_inputs_from_full_graph_specs(specs, default_device="cpu")
+        self.assertEqual(a[2:], b[:2])
+        self.assertEqual(b[2:], c[:2])
+        self.assertTrue(bool(((a >= 0) & (a < 2)).all()))
+        self.assertTrue(bool(((c >= 2) & (c < 4)).all()))
+
+    @parametrize("record_capacity", [False, True])
+    @parametrize("stride", [1, 2])
+    @parametrize("generators", [
+        ({"kind": "constant", "value": 0}, {"kind": "constant", "value": 1}),
+        ({"kind": "index", "low": 0, "high": 4}, {"kind": "index", "low": 4, "high": 8}),
+    ])
+    def test_disjoint_aliases_have_independent_generators(self, generators, stride, record_capacity):
+        from full_graph_harness import make_inputs_from_full_graph_specs
+
+        specs = [
+            {"kind": "tensor", "name": f"x{i}", "shape": [4], "stride": [stride],
+             "dtype": "int64", "device": "cpu", "alias_group": 0,
+             "storage_offset": i * 4 if stride == 1 else i, "gen": gen}
+            for i, gen in enumerate(generators)
+        ]
+        if record_capacity:
+            for spec in specs:
+                spec["storage_nbytes"] = 64
+        inputs = make_inputs_from_full_graph_specs(specs, default_device="cpu")
+        self.assertEqual(inputs[0].untyped_storage().data_ptr(),
+                         inputs[1].untyped_storage().data_ptr())
+        for tensor, gen in zip(inputs, generators):
+            if gen["kind"] == "constant":
+                self.assertEqual(tensor, torch.full_like(tensor, gen["value"]))
+            else:
+                self.assertTrue(bool(((tensor >= gen["low"]) & (tensor < gen["high"])).all()))
+
+    @parametrize("expr", ["PythonMod(s24, 4)", "Mod(s24, 4)", "CleanDiv(s24 - 1, 2)"])
+    def test_input_writer_uses_supported_symbolic_functions(self, expr):
+        self.assertEqual(_evaluate_int_expression(expr, {"s24": 7}), 3)
+
+    def test_int_true_div_requires_an_integral_result(self):
+        self.assertEqual(_evaluate_int_expression("IntTrueDiv(8, 2)", {}), 4)
+        with self.assertRaisesRegex(ValueError, "not integral"):
+            _evaluate_int_expression("IntTrueDiv(7, 2)", {})
+
+    def test_reader_const_preserves_literal_value(self):
+        specs = _parse_input_shapes_from_reader(
+            """
+def load_args(reader):
+    reader.const(("mode", 3, True))  # config
+"""
+        )
+
+        self.assertEqual(specs[0]["value"], ("mode", 3, True))
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    @parametrize("config,expression", [
+        (("mode", 3, True), "config[1]"),
+        (["mode", {"scale": 3}], "config[1]['scale']"),
+        ({"scale": 3, "flags": [True, False]}, "config['scale']"),
+        ((), "1"),
+    ])
+    def test_structured_reader_constants_survive_capture(self, tracing_mode, config, expression):
+        from full_graph_harness import load_full_graph
+
+        source = f"""
+class Repro(torch.nn.Module):
+    def forward(self, x, config):
+        return (torch.ops.aten.add.Tensor(x, {expression}),)
+def load_args(reader):
+    buf0 = reader.storage("buf0", torch.float32, 8)
+    reader.tensor(buf0, (2,), (1,))  # x
+    reader.const({config!r})  # config
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph_path = _write(root / "runnable.txt", source)
+            gm = load_graph_module(graph_path, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(instance(*inputs)[0], inputs[0] + (1 if config == () else 3))
+            self.assertEqual(load_full_graph_sidecar(saved)["roundtrip"], "ok")
+            self.assertNotIn("load_args", Path(saved).read_text())
+            recaptured = load_graph_module(Path(saved), tracing_mode=tracing_mode)
+            self.assertIsNotNone(recaptured)
+            resaved = state.capture_full_graph(recaptured, validate_partitions=False)
+            replay, replay_inputs, replay_definition = load_full_graph(resaved, default_device="cpu")
+            self.assertEqual(replay_inputs[1:], inputs[1:])
+            self.assertEqual(replay(*replay_inputs)[0], replay_inputs[0] + (1 if config == () else 3))
+
+    @parametrize("tracing_mode,observed", [(mode, 7) for mode in (None, "real", "fake", "symbolic")] + [("symbolic", 1)])
+    @parametrize("config", [(), (1,), [1], {"scale": 1}])
+    def test_structured_constants_preserve_symbol_observations(self, tracing_mode, config, observed):
+        from full_graph_harness import load_full_graph
+        from input_codec import _symbol_point_value
+
+        size = observed + 3
+        source = f"""s24 = {observed}
+class Repro(torch.nn.Module):
+    def forward(self, config, x):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    reader.const({config!r})  # config
+    buf0 = reader.storage("buf0", torch.float32, {size * 4})
+    reader.tensor(buf0, ({size},), (1,))  # x
+"""
+        annotations = """class GraphModule(torch.nn.Module):
+    def forward(self, config, x: "f32[s24 + 3][1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runnable = _write(root / "runnable.txt", source)
+            annotation = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(runnable, annotation_path=annotation, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(inputs[-1].shape, (size,))
+            self.assertEqual(instance(*inputs)[0], inputs[-1] + 1)
+            sidecar = load_full_graph_sidecar(saved)
+            if tracing_mode == "symbolic":
+                self.assertEqual(_symbol_point_value(sidecar["symbols"]["s24"]), observed)
+            self.assertEqual(sidecar["roundtrip"], "ok")
+
     def test_infer_target_preserves_suite_mode_and_model(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repros" / "models"
@@ -380,6 +1106,1154 @@ class RecaptureFullGraphsTests(unittest.TestCase):
             self.assertIsNotNone(gm)
             self.assertTrue(hasattr(gm, "graph"))
 
+    @parametrize("tracing_mode", ["real", "fake"])
+    def test_capture_preserves_specialized_symint_inputs(self, tracing_mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph = _write(root / "input.py", FULL_GRAPH_WITH_SYM_INPUT)
+            gm = load_graph_module(graph, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "out"), graph_dir=str(root / "graphs"))
+
+            state.process_graph(gm)
+
+            metadata = load_full_graph_sidecar(root / "graphs" / "full_graph_000.py")
+            self.assertEqual(metadata["inputs"][0]["kind"], "scalar")
+            self.assertEqual(metadata["inputs"][0]["value"], 32)
+            self.assertFalse(metadata["captured_dynamic"])
+            self.assertEqual(metadata["roundtrip"], "ok")
+
+    def test_graph_loader_ignores_module_level_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "executed"
+            source = f'''open({str(marker)!r}, "w").write("bad")
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[2, 2]cpu"):
+        return (torch.ops.aten.relu.default(x),)
+'''
+
+            graph_cls = load_graph_class_from_source(source, "test_graph.py")
+
+            self.assertFalse(marker.exists())
+            self.assertEqual(graph_cls.__name__, "GraphModule")
+
+    def test_graph_loader_rejects_unsafe_method_calls(self):
+        source = '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[2, 2]cpu"):
+        open("executed", "w").write("bad")
+        return (x,)
+'''
+
+        with self.assertRaisesRegex(ValueError, "unsafe|unsupported call"):
+            load_graph_class_from_source(source, "test_graph.py")
+
+    def test_native_input_writer_const_decodes_none(self):
+        from torch._dynamo.debug_utils import InputWriter
+
+        writer = InputWriter(None)
+        writer.const("optional")
+        source = "def load_args(reader):\n" + "\n".join("    " + line for line in writer.lines())
+        specs = _parse_input_shapes_from_reader(source)
+        self.assertEqual(specs[0]["name"], "optional")
+        self.assertIsNone(specs[0]["value"])
+
+    @parametrize("tracing_mode,drop_input", [("real", False), ("fake", False), ("symbolic", False), ("symbolic", True)])
+    def test_multiple_alias_groups_survive_capture(self, tracing_mode, drop_input):
+        from full_graph_harness import load_full_graph
+
+        source = '''
+class Repro(torch.nn.Module):
+    def forward(self, x0, x1, y0, y1):
+        return (torch.ops.aten.add.Tensor(x0, x1), torch.ops.aten.add.Tensor(y0, y1))
+def load_args(reader):
+    buf1 = reader.storage("buf1", torch.float32, 12)
+    buf0 = reader.storage("buf0", torch.float32, 12)
+    reader.tensor(buf1, (3,), (1,))  # x0
+    reader.tensor(buf1, (3,), (1,))  # x1
+    reader.tensor(buf0, (3,), (1,))  # y0
+    reader.tensor(buf0, (3,), (1,))  # y1
+'''
+        annotations = '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x0: "f32[3][1]cpu", x1: "f32[3][1]cpu", y0: "f32[3][1]cpu", y1: "f32[3][1]cpu"):
+        return (torch.ops.aten.add.Tensor(x0, x1), torch.ops.aten.add.Tensor(y0, y1))
+'''
+        if drop_input:
+            annotations = annotations.replace(', y1: "f32[3][1]cpu"', "").replace(
+                "torch.ops.aten.add.Tensor(y0, y1)", "y0")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runnable = _write(root / "runnable.txt", source)
+            annotation = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(runnable, annotation_path=annotation, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"))
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            replay, inputs, definition = load_full_graph(saved, default_device="cpu")
+            storage = [value.untyped_storage().data_ptr() for value in inputs]
+            self.assertEqual(storage[0], storage[1])
+            if not drop_input:
+                self.assertEqual(storage[2], storage[3])
+            self.assertNotEqual(storage[0], storage[2])
+
+    def test_saved_graph_recapture_preserves_unbacked_symbol_range(self):
+        source = '''
+class GraphModule(torch.nn.Module):
+    def forward(self, n: "Sym(u0)", x: "f32[2][1]cpu"):
+        return (torch.ops.aten.mul.Scalar(x, n),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write(Path(tmp) / "full_graph_000.py", source)
+            path.with_suffix(".meta.json").write_text(json.dumps({
+                "schema_version": 1,
+                "inputs": [
+                    {"kind": "symint", "name": "n", "expr": "u0", "value": 8},
+                    {"kind": "tensor", "name": "x", "shape": [2], "stride": [1],
+                     "dtype": "float32", "device": "cpu"},
+                ],
+                "tensor_attrs": {},
+                "symbols": {"u0": {"unbacked": True, "observed_value": 8,
+                                   "optimization_hint": 16, "range": [0, 64]}},
+                "guards": [],
+            }))
+            gm = load_graph_module(path, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            value = next(node for node in gm.graph.nodes if node.op == "placeholder").meta["val"]
+            self.assertIsInstance(value, torch.SymInt)
+            self.assertTrue(str(value.node.expr).startswith("u"))
+            bounds = value.node.shape_env.var_to_range[value.node.expr]
+            self.assertEqual(int(bounds.lower), 0)
+            self.assertEqual(int(bounds.upper), 64)
+
+    @parametrize("kind", ["symint", "symfloat"])
+    @parametrize("unbacked", [False, True])
+    def test_recapture_unobserved_symbol_family(self, kind, unbacked):
+        from full_graph_harness import UnboundGraphSymbolsError, load_full_graph_definition
+
+        source = '''class Repro(torch.nn.Module):
+    def forward(self, n: "Sym(u0)", x: "f32[2][1]cpu"):
+        return (torch.ops.aten.mul.Tensor(x, n),)
+'''
+        symbols = {"u0": {"kind": kind, "unbacked": unbacked, "range": [0, 64]}}
+        if kind == "symfloat":
+            symbols["u0"]["dtype"] = "float64"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source)
+            scalar = {"kind": kind, "name": "n", "expr": "u0", "value": 8}
+            if kind == "symfloat":
+                scalar["dtype"] = "float64"
+            path.with_suffix(".meta.json").write_text(json.dumps({
+                "inputs": [scalar, {"kind": "tensor", "name": "x", "shape": [2], "stride": [1],
+                                    "dtype": "float32", "device": "cpu"}],
+                "symbols": symbols,
+            }))
+            for generation in range(2):
+                gm = load_graph_module(path)
+                self.assertIsNotNone(gm)
+                partitions = _CaptureState(str(root / f"partitions{generation}"), validate=False)
+                partitions.process_graph(gm)
+                self.assertEqual(len(partitions.captured), 1)
+                for definition in partitions.captured[0]["symbols"].values():
+                    self.assertNotIn("observed_value", definition)
+                    self.assertNotIn("hint", definition)
+                state = _CaptureState(str(root / f"capture{generation}"),
+                                      graph_dir=str(root / f"graphs{generation}"), validate=False)
+                path = Path(state.capture_full_graph(gm, validate_partitions=False))
+                sidecar = load_full_graph_sidecar(path)
+                self.assertEqual(sidecar["symbols"]["u0"], symbols["u0"])
+                self.assertTrue(sidecar["roundtrip"].startswith("requires_bindings:"))
+                with self.assertRaises(UnboundGraphSymbolsError):
+                    load_full_graph_definition(path)
+                self.assertIsNotNone(load_full_graph_definition(path, symbol_bindings={"u0": 8}))
+
+    @parametrize("unbacked", [False, True])
+    def test_partial_symbol_override_survives_unbound_recapture(self, unbacked):
+        from full_graph_harness import load_full_graph, load_full_graph_definition
+
+        source = '''class Repro(torch.nn.Module):
+    def forward(self, n: "Sym(u0)", x: "f32[s0][1]cpu"):
+        return (torch.ops.aten.mul.Tensor(x, n),)
+'''
+        symbols = {"s0": {"unbacked": unbacked, "range": [2, 64],
+                          "observed_value" if unbacked else "hint": 4},
+                   "u0": {"unbacked": True, "range": [0, 64]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source)
+            path.with_suffix(".meta.json").write_text(json.dumps({
+                "inputs": [{"kind": "symint", "name": "n", "expr": "u0", "value": 2},
+                           {"kind": "tensor", "name": "x", "shape": [4], "stride": [1],
+                            "dtype": "float32", "device": "cpu", "symbolic": {"shape_exprs": ["s0"]}}],
+                "symbols": symbols,
+            }))
+            for generation in range(2):
+                gm = load_graph_module(path, tracing_mode="symbolic", symbol_hints={"s0": 8} if generation == 0 else None)
+                self.assertIsNotNone(gm)
+                state = _CaptureState(str(root / f"capture{generation}"),
+                                      graph_dir=str(root / f"graphs{generation}"), validate=False)
+                path = Path(state.capture_full_graph(gm, validate_partitions=False))
+                sidecar = load_full_graph_sidecar(path)
+                self.assertEqual(sidecar["symbols"]["s0"]["observed_value" if unbacked else "hint"], 8)
+                self.assertNotIn("hint", sidecar["symbols"]["u0"])
+                self.assertNotIn("observed_value", sidecar["symbols"]["u0"])
+                definition = load_full_graph_definition(path, symbol_bindings={"u0": 3})
+                instance, inputs, definition = load_full_graph(definition, default_device="cpu")
+                self.assertEqual(inputs[1].shape, (8,))
+                self.assertEqual(instance(*inputs)[0], inputs[1] * 3)
+
+    @parametrize("schema_version", [1, 2])
+    def test_recapture_unobserved_tensor_family(self, schema_version):
+        from full_graph_harness import load_full_graph_definition
+        from input_codec import compact_from_spec
+
+        source = '''class Repro(torch.nn.Module):
+    def forward(self, x: "f32[u0][1]cpu"):
+        return (torch.ops.aten.clone.default(x),)
+'''
+        symbols = {"u0": {"unbacked": True, "range": [0, 64]}}
+        spec = {"kind": "tensor", "name": "x", "shape": [8], "stride": [1],
+                "dtype": "float32", "device": "cpu", "symbolic": {"shape_exprs": ["u0"]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source)
+            path.with_suffix(".meta.json").write_text(json.dumps({
+                "schema_version": schema_version,
+                "inputs": [compact_from_spec(spec, include_name=True) if schema_version == 2 else spec],
+                "symbols": symbols,
+            }))
+            for generation in range(2):
+                gm = load_graph_module(path)
+                self.assertIsNotNone(gm)
+                state = _CaptureState(str(root / f"capture{generation}"),
+                                      graph_dir=str(root / f"graphs{generation}"), validate=False)
+                path = Path(state.capture_full_graph(gm, validate_partitions=False))
+                self.assertEqual(load_full_graph_sidecar(path)["symbols"]["u0"], symbols["u0"])
+                self.assertEqual(load_full_graph_definition(path, symbol_bindings={"u0": 8}).input_specs[0]["shape"], [8])
+
+    def test_child_graph_classes_survive_structured_input_recapture(self):
+        from full_graph_harness import load_full_graph
+
+        source = '''class Child(torch.nn.Module):
+    def forward(self, x):
+        return torch.ops.aten.add.Tensor(x, 1)
+class Repro(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.child = Child()
+    def forward(self, x, options):
+        return (torch.ops.aten.add.Tensor(self.child(x), options[0]),)
+def load_args(reader):
+    buf = reader.storage("buf", torch.float32, 12)
+    reader.tensor(buf, (3,), (1,))  # x
+    reader.const((2,))  # options
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source)
+            for generation in range(2):
+                gm = load_graph_module(path)
+                self.assertIsNotNone(gm)
+                state = _CaptureState(str(root / f"capture{generation}"),
+                                      graph_dir=str(root / f"graphs{generation}"), validate=False)
+                path = Path(state.capture_full_graph(gm, validate_partitions=False))
+                instance, inputs, definition = load_full_graph(path, default_device="cpu")
+                self.assertEqual(instance(*inputs)[0], inputs[0] + 3)
+                if generation == 0:
+                    self.assertIn("class Child", path.read_text())
+
+    @parametrize("use_runnables", [False, True])
+    def test_ingestion_cli_uses_paired_symbolic_inputs(self, use_runnables):
+        from unittest.mock import patch
+        import ingest_tlparse
+
+        source = '''
+class Repro(torch.nn.Module):
+    def forward(self, x):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    buf0 = reader.storage("buf0", torch.float32, 12)
+    reader.tensor(buf0, (3,), (1,))  # x
+'''
+        annotations = '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[s24][1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root / "fx_graph_runnable_10.txt", source)
+            _write(root / "inductor_post_grad_graph_11.txt", annotations)
+            args = ["ingest_tlparse", "--tlparse-dir", str(root), "--output-dir", str(root / "output")]
+            if use_runnables:
+                args.append("--use-runnables")
+            with patch.object(sys, "argv", args), patch.object(ingest_tlparse, "process_graph_with_hook", return_value=1) as process:
+                ingest_tlparse.main()
+            process.assert_called_once()
+            captured = process.call_args.args[0]
+            self.assertTrue(captured.meta["better_benchmark_captured_dynamic"])
+            self.assertEqual(captured.meta["better_benchmark_input_specs"][0]["shape"], (3,))
+
+    @parametrize("size", [0, 1, 3])
+    def test_canonical_partition_keeps_observed_symbolic_point(self, size):
+        from input_codec import _symbol_point_value, evaluate_symbolic_entry, spec_from_compact
+
+        source = f'''class Repro(torch.nn.Module):
+    def forward(self, x):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    buf = reader.storage("buf", torch.float32, {4 * size})
+    reader.tensor(buf, ({size},), (1,))  # x
+'''
+        annotations = '''class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[s24][1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "runnable.txt", source)
+            paired = _write(root / "post_grad.txt", annotations)
+            gm = load_graph_module(path, annotation_path=paired, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), validate=False)
+            state.process_graph(gm)
+            self.assertEqual(len(state.captured), 1)
+            entry = state.captured[0]
+            self.assertEqual(_symbol_point_value(next(iter(entry["symbols"].values()))), size)
+            bindings = {name: _symbol_point_value(definition) for name, definition in entry["symbols"].items()}
+            concrete = evaluate_symbolic_entry(entry["inputs"][0], bindings)
+            self.assertEqual(spec_from_compact(concrete)["shape"], [size])
+
+    def test_canonical_capture_keeps_distinct_zero_one_points(self):
+        annotations = '''class Repro(torch.nn.Module):
+    def forward(self, x: "f32[s0][1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paired = _write(root / "annotations.py", annotations)
+            state = _CaptureState(str(root / "capture"), validate=False)
+            for size in [0, 1, 2]:
+                source = f'''class Repro(torch.nn.Module):
+    def forward(self, x):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    buf = reader.storage("buf", torch.float32, {4 * size})
+    reader.tensor(buf, ({size},), (1,))  # x
+'''
+                path = _write(root / "runnable.py", source)
+                gm = load_graph_module(path, annotation_path=paired, tracing_mode="symbolic")
+                self.assertIsNotNone(gm)
+                state.process_graph(gm)
+            self.assertEqual(len(state.captured), 3)
+            self.assertEqual(len({entry["shape_hash"] for entry in state.captured}), 3)
+
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    @parametrize("input_kind", ["scalar", "generator"])
+    def test_paired_optional_inputs_preserve_symbolic_capture(self, tracing_mode, input_kind):
+        from full_graph_harness import load_full_graph_definition
+
+        reader_call = "reader.const(None)" if input_kind == "scalar" else 'reader.generator("cpu", 0)'
+        source = f'''
+class Repro(torch.nn.Module):
+    def forward(self, x, optional):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+def load_args(reader):
+    buf0 = reader.storage("buf0", torch.float32, 12)
+    reader.tensor(buf0, (3,), (1,))  # x
+    {reader_call}  # optional
+'''
+        annotations = '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[s24][1]cpu", optional):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runnable = _write(root / "runnable.txt", source)
+            annotation = _write(root / "annotations.txt", annotations)
+            gm = load_graph_module(runnable, annotation_path=annotation, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            self.assertEqual(gm.meta["better_benchmark_captured_dynamic"], tracing_mode == "symbolic")
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"))
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            definition = load_full_graph_definition(saved)
+            self.assertEqual(definition.input_specs[1]["kind"], input_kind)
+            if input_kind == "scalar":
+                self.assertIsNone(definition.input_specs[1]["value"])
+
+    @parametrize("strip_source_locations", [False, True])
+    def test_retained_source_obeys_source_location_stripping(self, strip_source_locations):
+        from torch.fx.experimental.proxy_tensor import make_fx
+
+        def model(x):
+            return (x + 1,)
+
+        gm = make_fx(model)(torch.ones(2))
+        gm.meta["better_benchmark_source_code"] = (
+            "# File: model_source.py:7, source_marker\n"
+            + gm.print_readable(print_output=False, include_stride=True, include_device=True)
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"),
+                                  strip_source_locations=strip_source_locations)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            source = Path(saved).read_text()
+            self.assertEqual("model_source.py" in source, not strip_source_locations)
+            self.assertEqual("source_marker" in source, not strip_source_locations)
+            self.assertEqual(load_full_graph_sidecar(saved)["source_locations_stripped"],
+                             strip_source_locations)
+
+    @parametrize("multiplier", [1, 2])
+    def test_identity_symbol_names_participate_in_input_relationships(self, multiplier):
+        from full_graph_harness import _reconcile_source_symbols
+        from input_codec import binding_violation
+
+        graph = torch.fx.Graph()
+        graph.output(())
+        gm = torch.fx.GraphModule({}, graph)
+        payload = {"inputs": [{"symbolic": {"shape_exprs": ["s0"]}},
+                              {"symbolic": {"shape_exprs": [f"{multiplier}*s0"]}}],
+                   "symbols": {"s0": {"hint": 3, "range": [2, None]}}, "guards": []}
+        source = [{"shape": [3], "symbolic_dims": [{"dim": 0, "symbol": "s0"}]},
+                  {"shape": [3 * multiplier], "symbolic_dims": [{"dim": 0, "symbol": "s1"}]}]
+        result = _reconcile_source_symbols(payload, source, gm)
+        self.assertEqual(set(result["symbols"]), {"s0", "s1"})
+        self.assertIsNone(binding_violation(result["symbols"], {"s0": 4, "s1": 4 * multiplier}, result["guards"]))
+        self.assertIsNotNone(binding_violation(result["symbols"], {"s0": 4, "s1": 4 * multiplier - 1}, result["guards"]))
+
+    @parametrize("source_names,repeated", [(("s14", "s24"), False), (("s24", "s14"), False), (("s14", "s24"), True)])
+    def test_generated_symbol_names_can_overlap_source_names(self, source_names, repeated):
+        from full_graph_harness import _reconcile_source_symbols
+        from input_codec import binding_violation
+
+        first, second = source_names
+        graph = torch.fx.Graph()
+        graph.output(())
+        gm = torch.fx.GraphModule({}, graph)
+        payload = {"inputs": [{"symbolic": {"shape_exprs": ["s94"]}},
+                              {"symbolic": {"shape_exprs": [first]}}],
+                   "symbols": {"s94": {"hint": 3, "range": [2, None]},
+                               first: {"hint": 5, "range": [2, None]}}, "guards": []}
+        source = [{"shape": [3], "symbolic_dims": [{"dim": 0, "symbol": first}]},
+                  {"shape": [5], "symbolic_dims": [{"dim": 0, "symbol": second}]}]
+        expected = [[first], [second]]
+        if repeated:
+            payload["inputs"].insert(1, dict(payload["inputs"][0]))
+            source.insert(1, dict(source[0]))
+            expected.insert(1, [first])
+        result = _reconcile_source_symbols(payload, source, gm)
+        self.assertEqual(set(result["symbols"]), set(source_names))
+        self.assertEqual([spec["symbolic"]["shape_exprs"] for spec in result["inputs"]], expected)
+        self.assertIsNone(binding_violation(result["symbols"], {first: 3, second: 5}, result["guards"]))
+
+    @parametrize("reversed_inputs", [False, True])
+    @parametrize("multiplier", [1, 2])
+    def test_retraced_input_relationship_preserves_source_symbols(self, reversed_inputs, multiplier):
+        from full_graph_harness import load_full_graph_definition
+
+        body = '''        expanded = torch.ops.aten.cat.default([x, x], 0)
+        return (torch.ops.aten.add.Tensor(expanded, y),)
+''' if multiplier == 2 else '        return (torch.ops.aten.add.Tensor(x, y),)\n'
+        source = '''class Repro(torch.nn.Module):
+    def forward(self, x, y):
+''' + body + f'''def load_args(reader):
+    x_buf = reader.storage("x_buf", torch.float32, 12)
+    y_buf = reader.storage("y_buf", torch.float32, {12 * multiplier})
+    reader.tensor(x_buf, (3,), (1,))  # x
+    reader.tensor(y_buf, ({3 * multiplier},), (1,))  # y
+'''
+        parameters = 'x: "f32[s24][1]cpu", y: "f32[s25][1]cpu"'
+        if reversed_inputs:
+            parameters = 'y: "f32[s25][1]cpu", x: "f32[s24][1]cpu"'
+        annotations = f'''class GraphModule(torch.nn.Module):
+    def forward(self, {parameters}):
+''' + body
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "runnable.txt", source)
+            paired = _write(root / "post_grad.txt", annotations)
+            gm = load_graph_module(path, annotation_path=paired, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            for _ in range(2):
+                saved = state.capture_full_graph(gm, validate_partitions=False)
+                sidecar = load_full_graph_sidecar(saved)
+                self.assertEqual(set(sidecar["symbols"]), {"s24", "s25"})
+                self.assertEqual([spec["symbolic"]["shape_exprs"] for spec in sidecar["inputs"]],
+                                 [["s25"], ["s24"]] if reversed_inputs else [["s24"], ["s25"]])
+                load_full_graph_definition(saved, symbol_bindings={"s24": 4, "s25": 4 * multiplier})
+                with self.assertRaises(ValueError):
+                    load_full_graph_definition(saved, symbol_bindings={"s24": 4, "s25": 4 * multiplier - 1})
+                gm = load_graph_module(Path(saved))
+                self.assertIsNotNone(gm)
+
+    @parametrize("tracing_mode", [None, "symbolic"])
+    @parametrize("aliased", [False, True])
+    def test_symbolic_recapture_does_not_allocate_real_inputs(self, tracing_mode, aliased):
+        from math import prod
+        from torch._guards import detect_fake_mode
+        from torch.utils._python_dispatch import TorchDispatchMode
+
+        class RejectLargeRealAllocations(TorchDispatchMode):
+            def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+                if detect_fake_mode() is None and func._schema.name in {"aten::randn", "aten::zeros", "aten::empty"}:
+                    if args and isinstance(args[0], (tuple, list)) and prod(args[0]) > 128:
+                        raise AssertionError(f"unexpected real input allocation: {func}")
+                return func(*args, **(kwargs or {}))
+
+        with self.assertRaisesRegex(AssertionError, "unexpected real input allocation"):
+            with RejectLargeRealAllocations():
+                torch.empty((256,))
+
+        extra = ', y: "f32[s0][1]cpu"' if aliased else ""
+        source = f'''class Repro(torch.nn.Module):
+    def forward(self, x: "f32[s0][1]cpu"{extra}):
+        return (torch.ops.aten.add.Tensor(x, 1),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write(Path(tmp) / "graph.py", source)
+            spec = {"kind": "tensor", "name": "x", "shape": [1_000_000_000], "stride": [1],
+                    "dtype": "float32", "device": "cpu", "storage_nbytes": 4_000_000_000,
+                    "symbolic": {"shape_exprs": ["s0"]}}
+            if aliased:
+                spec["alias_group"] = 0
+            specs = [spec, dict(spec, name="y")] if aliased else [spec]
+            path.with_suffix(".meta.json").write_text(json.dumps({"inputs": specs,
+                "symbols": {"s0": {"hint": 1_000_000_000, "range": [2, None]}}}))
+            with RejectLargeRealAllocations():
+                gm = load_graph_module(path, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            values = [node.meta["val"] for node in gm.graph.find_nodes(op="placeholder")]
+            self.assertTrue(all(isinstance(value, torch._subclasses.fake_tensor.FakeTensor) for value in values))
+            if aliased:
+                self.assertEqual(values[0].untyped_storage()._cdata, values[1].untyped_storage()._cdata)
+
+    @parametrize("kind", ["symint", "symfloat"])
+    def test_replaced_symbol_guards_keep_replay_constraints(self, kind):
+        from unittest import mock
+        import sympy
+        from full_graph_harness import _reconcile_source_symbols
+        from input_codec import binding_violation
+
+        graph = torch.fx.Graph()
+        graph.output(())
+        gm = torch.fx.GraphModule({}, graph)
+        shape_env = mock.Mock()
+        assumptions = {"positive": True, "integer": True} if kind == "symint" else {"real": True}
+        shape_env.replacements = {sympy.Symbol("s1", **assumptions): 2 * sympy.Symbol("s0", **assumptions)}
+        invalid = 2 if kind == "symint" else -2
+        payload = {"inputs": [], "symbols": {"s0": {"kind": kind, "hint": 3},
+                                               "s1": {"kind": kind, "hint": 6}},
+                   "guards": [f"Ne(s1, {2 * invalid})", "Eq(s1, 2*s0)"]}
+        with mock.patch("full_graph_harness._shape_env_from_gm", return_value=shape_env):
+            result = _reconcile_source_symbols(payload, [], gm)
+        self.assertNotIn("s1", result["symbols"])
+        self.assertNotIn("True", result["guards"])
+        self.assertIsNotNone(binding_violation(result["symbols"], {"s0": invalid}, result["guards"]))
+        self.assertIsNone(binding_violation(result["symbols"], {"s0": 3}, result["guards"]))
+
+    def test_retained_source_keeps_decomposed_custom_operator_dependency(self):
+        namespace = "better_benchmark_source_composite_dependency"
+        with torch.library._scoped_library(namespace, "FRAGMENT") as library:
+            library.define("scale(Tensor x) -> Tensor")
+            library.impl("scale", lambda x: x * 2, "CompositeImplicitAutograd")
+            library.define("unused(Tensor x) -> Tensor")
+            library.impl("unused", lambda x: x + 1, "CompositeImplicitAutograd")
+            body = f"        return (torch.ops.{namespace}.scale.default(x),)\n"
+            source = "class Repro(torch.nn.Module):\n    def forward(self, x):\n" + body + '''def load_args(reader):
+    buf = reader.storage("buf", torch.float32, 12)
+    reader.tensor(buf, (3,), (1,))  # x
+'''
+            annotations = 'class GraphModule(torch.nn.Module):\n    def forward(self, x: "f32[s0][1]cpu"):\n' + body
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path = _write(root / "runnable.txt", source)
+                paired = _write(root / "post_grad.txt", annotations)
+                gm = load_graph_module(path, annotation_path=paired, tracing_mode="symbolic")
+                self.assertIsNotNone(gm)
+                self.assertFalse(any(namespace in str(node.target) for node in gm.graph.nodes
+                                     if node.op == "call_function"))
+                state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+                saved = state.capture_full_graph(gm, validate_partitions=False)
+                self.assertIn(f"torch.ops.{namespace}.scale.default", Path(saved).read_text())
+                dependencies = load_full_graph_sidecar(saved)["replay_dependencies"]["custom_ops"]
+                self.assertEqual([entry["op"] for entry in dependencies], [f"{namespace}::scale.default"])
+
+    @parametrize(
+        "tracing_mode,expression,unbacked,scale,float_dtype",
+        [(mode, expression, unbacked, scale, dtype)
+         for mode in ("real", "fake", "symbolic")
+         for dtype in (("float32", "float64") if mode == "symbolic" else ("float64",))
+         for expression in ("scale0", "2*scale0")
+         for unbacked in (False, True)
+         for scale in (-1.5, 0.0, 1.0, 1.5)]
+        + [(None, "2*scale0", True, -1.5, "float64")],
+    )
+    def test_saved_symfloat_recapture(self, tracing_mode, expression, unbacked, scale, float_dtype):
+        from full_graph_harness import (instantiate_full_graph, load_full_graph_definition,
+                                        make_inputs_from_full_graph_specs)
+
+        source = f'''class Repro(torch.nn.Module):
+    def forward(self, x: "f32[3][1]cpu", scale: "Sym({expression})"):
+        return (torch.ops.aten.mul.Tensor(x, scale),)
+'''
+        observed = scale if expression == "scale0" else scale / 2
+        point_key = "observed_value" if unbacked else "hint"
+        symbols = {"scale0": {"kind": "symfloat", "dtype": float_dtype, "unbacked": unbacked,
+                              point_key: observed, "range": [-3.0, 3.0]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source)
+            specs = [{"kind": "tensor", "name": "x", "shape": [3], "stride": [1],
+                      "dtype": "float32", "device": "cpu"},
+                     {"kind": "symfloat", "name": "scale", "expr": expression, "value": scale, "dtype": float_dtype}]
+            path.with_suffix(".meta.json").write_text(json.dumps({"inputs": specs, "symbols": symbols,
+                                                                 "guards": ["Ne(scale0, 3)"]}))
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            gm = load_graph_module(path, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            for _ in range(2):
+                if tracing_mode in {None, "symbolic"}:
+                    placeholder = list(gm.graph.find_nodes(op="placeholder"))[1]
+                    self.assertIsInstance(placeholder.meta["val"], torch.SymFloat)
+                    self.assertTrue(placeholder.meta["val"].node.expr.free_symbols)
+                saved = state.capture_full_graph(gm, validate_partitions=False)
+                sidecar = load_full_graph_sidecar(saved)
+                self.assertEqual(sidecar["inputs"][1]["value"], scale)
+                if tracing_mode in {None, "symbolic"}:
+                    self.assertEqual(sidecar["inputs"][1]["dtype"], float_dtype)
+                    self.assertEqual(sidecar["symbols"]["scale0"], symbols["scale0"])
+                    binding = -2.0 if scale < 0 else 2.0
+                    definition = load_full_graph_definition(saved, symbol_bindings={"scale0": binding})
+                    inputs = make_inputs_from_full_graph_specs(definition.input_specs, default_device="cpu")
+                    instance = instantiate_full_graph(definition, default_device="cpu")
+                    expected = binding if expression == "scale0" else 2 * binding
+                    self.assertEqual(instance(*inputs)[0], inputs[0] * expected)
+                    with self.assertRaises(ValueError):
+                        load_full_graph_definition(saved, symbol_bindings={"scale0": 3})
+                gm = load_graph_module(Path(saved), tracing_mode=tracing_mode)
+                self.assertIsNotNone(gm)
+
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    @parametrize("annotation", ["", ': "Sym(256)"'])
+    def test_paired_concrete_integer_inputs(self, tracing_mode, annotation):
+        source = """class Repro(torch.nn.Module):
+    def forward(self, x, n):
+        return (torch.ops.aten.add.Tensor(x, n),)
+def load_args(reader):
+    reader.symint(256)  # n
+    buf = reader.storage("buf", torch.float32, 12)
+    reader.tensor(buf, (3,), (1,))  # x
+"""
+        annotations = f'''class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[3][1]cpu", n{annotation}):
+        return (torch.ops.aten.add.Tensor(x, n),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "runnable.txt", source)
+            paired = _write(root / "post_grad.txt", annotations)
+            gm = load_graph_module(path, annotation_path=paired, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            self.assertEqual(gm(torch.zeros(3), 256)[0], torch.full((3,), 256.))
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            self.assertIsNotNone(load_graph_module(Path(saved), tracing_mode=tracing_mode))
+
+    @parametrize("tracing_mode", [None, "real", "fake", "symbolic"])
+    @parametrize("dynamic", [False, True])
+    def test_mixed_dtype_alias_recapture(self, tracing_mode, dynamic):
+        from full_graph_harness import load_full_graph
+
+        x_dim, y_dim = ("s0", "4*s0") if dynamic else ("4", "16")
+        source = f'''class Repro(torch.nn.Module):
+    def forward(self, x: "f32[{x_dim}][1]cpu", y: "u8[{y_dim}][1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1), y)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source)
+            common = {"kind": "tensor", "device": "cpu", "alias_group": 0, "storage_nbytes": 16}
+            specs = [dict(common, name="x", shape=[4], stride=[1], dtype="float32"),
+                     dict(common, name="y", shape=[16], stride=[1], dtype="uint8")]
+            metadata = {"inputs": specs}
+            if dynamic:
+                metadata["symbols"] = {"s0": {"hint": 4, "range": [2, None], "unbacked": False}}
+                specs[0]["symbolic"] = {"shape_exprs": ["s0"]}
+                specs[1]["symbolic"] = {"shape_exprs": ["4*s0"]}
+            path.with_suffix(".meta.json").write_text(json.dumps(metadata))
+            gm = load_graph_module(path, tracing_mode=tracing_mode)
+            self.assertIsNotNone(gm)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            _, inputs, _ = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(inputs[0].untyped_storage()._cdata, inputs[1].untyped_storage()._cdata)
+            self.assertIsNotNone(load_graph_module(Path(saved), tracing_mode=tracing_mode))
+
+    @parametrize("tracing_mode", [None, "symbolic"])
+    @parametrize("mixed_dtype", [False, True])
+    def test_symbolic_alias_capacity_survives_recapture(self, tracing_mode, mixed_dtype):
+        from full_graph_harness import (
+            instantiate_full_graph,
+            load_full_graph_definition,
+            make_inputs_from_full_graph_specs,
+        )
+
+        y_dtype, y_shape = ("uint8", "4*s0") if mixed_dtype else ("float32", "s0")
+        y_annotation = "u8" if mixed_dtype else "f32"
+        source = f'''class Repro(torch.nn.Module):
+    def forward(self, x: "f32[s0][1]cpu", y: "{y_annotation}[{y_shape}][1]cpu"):
+        return (torch.ops.aten.add.Tensor(x, 1), y)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source)
+            common = {"kind": "tensor", "device": "cpu", "alias_group": 0,
+                      "storage_nbytes": 16, "storage_nbytes_expr": "4*s0", "stride": [1]}
+            path.with_suffix(".meta.json").write_text(json.dumps({
+                "inputs": [dict(common, name="x", shape=[4], dtype="float32",
+                                symbolic={"shape_exprs": ["s0"]}),
+                           dict(common, name="y", shape=[16 if mixed_dtype else 4], dtype=y_dtype,
+                                symbolic={"shape_exprs": [y_shape]})],
+                "symbols": {"s0": {"hint": 4, "range": [2, None], "unbacked": False}},
+            }))
+            for generation in range(2):
+                gm = load_graph_module(path, tracing_mode=tracing_mode)
+                self.assertIsNotNone(gm)
+                state = _CaptureState(str(root / f"capture{generation}"),
+                                      graph_dir=str(root / f"graphs{generation}"), validate=False)
+                path = Path(state.capture_full_graph(gm, validate_partitions=False))
+                for binding in [4, 8]:
+                    definition = load_full_graph_definition(path, symbol_bindings={"s0": binding})
+                    instance = instantiate_full_graph(definition, default_device="cpu")
+                    inputs = make_inputs_from_full_graph_specs(definition.input_specs, default_device="cpu")
+                    self.assertEqual(inputs[0].untyped_storage()._cdata, inputs[1].untyped_storage()._cdata)
+                    self.assertEqual(inputs[0].untyped_storage().nbytes(), 4 * binding)
+                    self.assertEqual(instance(*inputs)[0], inputs[0] + 1)
+
+    @parametrize("printer", ["runnable", "readable"])
+    def test_native_runnable_child_graph_classes(self, printer):
+        from torch._dynamo.debug_utils import NNModuleToString
+
+        graph = torch.fx.Graph()
+        x = graph.placeholder("x")
+        graph.output(x)
+        identity = torch.fx.GraphModule({}, graph)
+        outer = torch.fx.Graph()
+        x = outer.placeholder("x")
+        out = outer.call_module("child", (x,))
+        outer.output(out)
+        gm = torch.fx.GraphModule({"child": identity}, outer)
+        source = (NNModuleToString.convert(gm) if printer == "runnable"
+                  else gm.print_readable(print_output=False))
+        graph_cls = load_graph_class_from_source(source, "native_subgraphs.py")
+        x = torch.randn(3)
+        self.assertEqual(graph_cls()(x), x)
+        unsafe = source.replace("return x", "return open('unexpected.txt')")
+        with self.assertRaisesRegex(ValueError, "open"):
+            load_graph_class_from_source(unsafe, "unsafe_child.py")
+
+    def test_native_runnable_type_annotations_are_not_executed(self):
+        from torch._dynamo.debug_utils import NNModuleToString
+
+        class TypedModule(torch.nn.Module):
+            def forward(self, x: torch.Tensor, n: int) -> torch.Tensor:
+                return x + n
+
+        graph = torch.fx.symbolic_trace(TypedModule())
+        source = NNModuleToString.convert(graph)
+        instance = load_graph_class_from_source(source, "typed_native.py")()
+        self.assertEqual(instance(torch.ones(3), 2), torch.full((3,), 3.))
+        unsafe = '''class Repro(torch.nn.Module):
+    def forward(self, x: open("unexpected.txt")):
+        return x
+'''
+        with self.assertRaisesRegex(ValueError, "unsupported type annotation"):
+            load_graph_class_from_source(unsafe, "unsafe_annotation.py")
+
+    @parametrize("expression", ["s24", "2*s24 + 1"])
+    def test_paired_specialized_dimension_keeps_its_constraint(self, expression):
+        from full_graph_harness import load_full_graph, load_full_graph_definition
+
+        observed = 3 if expression == "s24" else 1
+        source = f'''s24 = {observed}
+class Repro(torch.nn.Module):
+    def forward(self, x):
+        return (torch.ops.aten.view.default(x, [3]),)
+def load_args(reader):
+    buf = reader.storage("buf", torch.float32, 12)
+    reader.tensor(buf, (3,), (1,))  # x
+'''
+        annotations = f'''class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[{expression}][1]cpu"):
+        return (torch.ops.aten.view.default(x, [3]),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph = _write(root / "runnable.py", source)
+            paired = _write(root / "annotations.py", annotations)
+            for generation in range(2):
+                gm = load_graph_module(graph, annotation_path=paired if generation == 0 else None, tracing_mode="symbolic")
+                self.assertIsNotNone(gm)
+                state = _CaptureState(str(root / f"capture{generation}"), graph_dir=str(root / f"graphs{generation}"), validate=False)
+                graph = Path(state.capture_full_graph(gm, validate_partitions=False))
+                definition = load_full_graph_definition(graph, symbol_bindings={"s24": observed})
+                instance, inputs, definition = load_full_graph(definition, default_device="cpu")
+                self.assertEqual(inputs[0].shape, (3,))
+                self.assertEqual(instance(*inputs)[0], inputs[0])
+                with self.assertRaisesRegex(ValueError, "violates guard"):
+                    load_full_graph_definition(graph, symbol_bindings={"s24": observed + 1})
+
+    @parametrize("kind", ["symint", "symfloat"])
+    def test_unbacked_recapture_point_override_takes_precedence(self, kind):
+        from full_graph_harness import _harvest_shape_env
+        from saved_graph_replay import _build_symbolic_inputs
+
+        observed, override = (1, 3) if kind == "symint" else (1.5, 2.5)
+        definition = {"kind": kind, "unbacked": True, "observed_value": observed, "range": [0, 4]}
+        mode, inputs = _build_symbolic_inputs(
+            [{"kind": kind, "expr": "point0"}], torch.device("cpu"),
+            symbol_hints={"point0": override}, symbol_definitions={"point0": definition})
+        symbols = _harvest_shape_env(mode.shape_env)["symbols"]
+        self.assertEqual(symbols[str(inputs[0].node.expr)]["observed_value"], override)
+
+    @parametrize("unbacked", [False, True])
+    def test_integer_symbol_reconstruction_keeps_recorded_bounds(self, unbacked):
+        from saved_graph_replay import _build_symbolic_inputs
+
+        point_key = "observed_value" if unbacked else "hint"
+        mode, inputs = _build_symbolic_inputs(
+            [{"kind": "symint", "expr": "n"}], torch.device("cpu"),
+            symbol_definitions={"n": {"unbacked": unbacked, point_key: 8, "range": [3, 64]}})
+        bounds = mode.shape_env.var_to_range[inputs[0].node.expr]
+        self.assertEqual(int(bounds.lower), 3)
+        self.assertEqual(int(bounds.upper), 64)
+
+    @parametrize("observed", [-3, -2, 0, 1, 3])
+    def test_signed_scalar_used_in_layout_preserves_its_point(self, observed):
+        from full_graph_harness import load_full_graph
+
+        size = observed + 4
+        source = f'''class Repro(torch.nn.Module):
+    def forward(self, n, x):
+        return (torch.ops.aten.mul.Tensor(x, torch.sym_max(n, 1)),)
+def load_args(reader):
+    reader.symint({observed}, expr="s24")  # n
+    buf = reader.storage(None, {4 * size})
+    reader.tensor(buf, ({size},), (1,))  # x
+'''
+        annotations = '''class GraphModule(torch.nn.Module):
+    def forward(self, n: "Sym(s24)", x: "f32[s24 + 4][1]cpu"):
+        return (torch.ops.aten.mul.Tensor(x, torch.sym_max(n, 1)),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph = _write(root / "runnable.py", source)
+            paired = _write(root / "annotations.py", annotations)
+            gm = load_graph_module(graph, annotation_path=paired, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            probe = torch.ones(size)
+            self.assertEqual(gm(observed, probe)[0], probe * max(observed, 1))
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(inputs[0], observed)
+            self.assertEqual(inputs[1].shape, (size,))
+            self.assertEqual(instance(*inputs)[0], inputs[1] * max(observed, 1))
+
+    @parametrize("dynamic_shape", [False, True])
+    @parametrize("aliased", [False, True])
+    def test_native_reader_symbolic_capacity_survives_rebinding(self, dynamic_shape, aliased):
+        from full_graph_harness import load_full_graph, load_full_graph_definition
+
+        dimension = "s24" if dynamic_shape else "2"
+        names = ["x", "y"] if aliased else ["x"]
+        inputs = ", ".join(names)
+        arguments = ", ".join(f'{name}: "f32[{dimension}][1]cpu"' for name in names)
+        reader_inputs = "\n".join(f"    reader.tensor(buf, ({dimension},), (1,))  # {name}" for name in names)
+        source = f'''s24 = 4
+class Repro(torch.nn.Module):
+    def forward(self, {inputs}):
+        return (torch.ops.aten.add.Tensor(x, {names[-1]}),)
+def load_args(reader):
+    buf = reader.storage(None, 4*s24)
+{reader_inputs}
+'''
+        annotations = f'''class GraphModule(torch.nn.Module):
+    def forward(self, {arguments}):
+        return (torch.ops.aten.add.Tensor(x, {names[-1]}),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            graph = _write(root / "runnable.py", source)
+            paired = _write(root / "annotations.py", annotations)
+            for generation in range(2):
+                gm = load_graph_module(graph, annotation_path=paired if generation == 0 else None, tracing_mode="symbolic")
+                self.assertIsNotNone(gm)
+                state = _CaptureState(str(root / f"capture{generation}"), graph_dir=str(root / f"graphs{generation}"), validate=False)
+                graph = Path(state.capture_full_graph(gm, validate_partitions=False))
+                for size in (4, 8):
+                    definition = load_full_graph_definition(graph, symbol_bindings={"s24": size})
+                    instance, inputs, definition = load_full_graph(definition, default_device="cpu")
+                    self.assertIn("s24", json.loads(graph.with_suffix(".meta.json").read_text())["symbols"])
+                    self.assertEqual(inputs[0].shape, (size if dynamic_shape else 2,))
+                    self.assertEqual(inputs[0].untyped_storage().nbytes(), 4 * size)
+                    if aliased:
+                        self.assertEqual(inputs[0].untyped_storage()._cdata, inputs[1].untyped_storage()._cdata)
+                    self.assertEqual(instance(*inputs)[0], inputs[0] + inputs[-1])
+
+    @parametrize("with_constant", [False, True])
+    def test_paired_nested_readable_subgraphs_survive_recapture(self, with_constant):
+        from unittest import mock
+
+        from torch._dynamo.debug_utils import NNModuleToString
+        from full_graph_harness import load_full_graph
+
+        graph = torch.fx.Graph()
+        x = graph.placeholder("x")
+        constant = graph.get_attr("_tensor_constant0") if with_constant else 1
+        out = graph.call_function(torch.ops.aten.add.Tensor, (x, constant))
+        graph.output(out)
+        child = torch.fx.GraphModule({"_tensor_constant0": torch.tensor([2., 3., 4.])} if with_constant else {}, graph)
+        outer = torch.fx.Graph()
+        x = outer.placeholder("x")
+        out = outer.call_module("child", (x,))
+        outer.output(out)
+        gm = torch.fx.GraphModule({"child": child}, outer)
+        for module in (gm, child):
+            for node in module.graph.nodes:
+                if node.op in {"placeholder", "call_function", "call_module", "get_attr"}:
+                    node.meta["val"] = torch.ones(3)
+        source = NNModuleToString.convert(gm) + '''def load_args(reader):
+    buf = reader.storage("buf", torch.float32, 12)
+    reader.tensor(buf, (3,), (1,))  # x
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "runnable.py", source)
+            annotations = _write(root / "post_grad.py", gm.print_readable(print_output=False))
+            with mock.patch("torch.cuda.is_available", return_value=False):
+                captured = load_graph_module(path, annotation_path=annotations, tracing_mode="symbolic")
+            self.assertIsNotNone(captured)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(captured, validate_partitions=False)
+            instance, inputs, definition = load_full_graph(saved, default_device="cpu")
+            self.assertEqual(instance(*inputs), inputs[0] + (torch.tensor([2., 3., 4.]) if with_constant else 1))
+            self.assertIsNotNone(load_graph_module(Path(saved)))
+
+    def test_synthetic_native_quantization_rejects_unsafe_paths(self):
+        from unittest import mock
+
+        fake_quant = "torch.ao.quantization.fake_quantize.FakeQuantize"
+        qat = "torch.ao.nn.qat.modules.linear.Linear"
+        factory = "torch.ao.quantization.get_default_qat_qconfig"
+        expressions = [
+            "torch.ao.quantization.fake_quantize.disable_observer(torch.nn.Linear(2, 2))",
+            "torch.ao.quantization.quantize(torch.nn.Linear(2, 2), None, None)",
+            "torch.ao.nn.quantized.modules.linear.Linear(2, 2)",
+            "torch.ao.quantization.fake_quantize.FixedQParamsFakeQuantize()",
+            f"{fake_quant}(observer=custom_provider.Observer)",
+            f"{fake_quant}(observer=torch.nn.Linear)",
+            f"{fake_quant}(observer=torch.ao.quantization.observer._PartialWrapper)",
+            f"{fake_quant}(torch.nn.Linear)",
+            f"{fake_quant}(**{{'observer': torch.nn.Linear}})",
+            f"{qat}(2, 2, qconfig=torch.ao.quantization)",
+            f"{qat}(2, 2, qconfig={factory}('custom'))",
+            f"{qat}(2, 2, qconfig={factory}('fbgemm', 1))",
+            f"{qat}(2, 2, qconfig={factory}(backend='fbgemm'))",
+            f"{qat}(2, 2, qconfig={factory}(*['fbgemm']))",
+            f"{qat}(2, 2, qconfig={factory}('fbgemm', **{{}}))",
+            f"{qat}(2, 2, qconfig={factory}(torch.ao.quantization))",
+            f"{qat}(2, 2, qconfig={factory}(__import__('custom_provider')))",
+            f"{qat}(2, 2, True, {factory}('fbgemm'))",
+            f"{factory}('fbgemm')",
+        ]
+        with mock.patch.object(torch.ao.quantization, "get_default_qat_qconfig") as qconfig:
+            for expression in expressions:
+                with self.subTest(expression=expression):
+                    source = f'''class Repro(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer = {expression}
+    def forward(self, x):
+        return x
+'''
+                    with self.assertRaises(ValueError):
+                        load_graph_class_from_source(source, "unsafe_quantization.py")
+            qconfig.assert_not_called()
+        for expression in (f"{fake_quant}()", f"{factory}('fbgemm')"):
+            with self.subTest(forward=expression):
+                source = f'''class Repro(torch.nn.Module):
+    def forward(self, x):
+        return {expression}
+'''
+                with self.assertRaises(ValueError):
+                    load_graph_class_from_source(source, "unsafe_quantization_forward.py")
+        for value in (fake_quant, qat, "torch.ao.quantization.observer.MinMaxObserver",
+                      "torch.ao.quantization", factory):
+            with self.subTest(value=value):
+                source = f'''class Repro(torch.nn.Module):
+    def forward(self, x):
+        return (x, {value})
+'''
+                with self.assertRaises(ValueError):
+                    load_graph_class_from_source(source, "unsafe_quantization_value.py")
+
+    @parametrize("call", ["self.layer.to('cpu')", "self.layer.register_forward_hook(torch.ops.aten.relu.default)"])
+    def test_leaf_module_method_calls_remain_restricted(self, call):
+        source = f'''class Repro(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer = Linear(3, 2)
+    def forward(self, x):
+        return {call}
+'''
+        with self.assertRaisesRegex(ValueError, "unsupported call"):
+            load_graph_class_from_source(source, "restricted_modules.py")
+
+    def test_constant_symint_saved_graph_without_sidecar(self):
+        source = '''class Repro(torch.nn.Module):
+    def forward(self, x: "f32[3][1]cpu", n: "Sym(256)"):
+        return (torch.ops.aten.add.Tensor(x, n),)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write(Path(tmp) / "graph.py", source)
+            gm = load_graph_module(path)
+            self.assertIsNotNone(gm)
+            self.assertEqual(gm(torch.zeros(3), 256)[0], torch.full((3,), 256.))
+
+    @parametrize("operation", ["functional", "mutation"])
+    def test_restricted_loader_rejects_process_local_triton_indices(self, operation):
+        from full_graph_harness import load_graph_class_from_source
+
+        source = f'''class Repro(torch.nn.Module):
+    def forward(self, x):
+        return torch.ops.higher_order.triton_kernel_wrapper_{operation}(kernel_idx=0, constant_args_idx=0, grid=[], kwargs={{"x": x}})
+'''
+        with self.assertRaisesRegex(ValueError, "triton_kernel_wrapper"):
+            load_graph_class_from_source(source, "synthetic.py")
+
+    def test_native_runnable_large_integer_tensor_constructor(self):
+        from torch._dynamo.repro.after_aot import save_graph_repro
+        from torch.fx.experimental.proxy_tensor import make_fx
+
+        value = torch.ones(4097, dtype=torch.int64)
+        example = torch.zeros_like(value)
+        original = make_fx(lambda x: (x + value,))(example)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runnable.txt"
+            with path.open("w") as source:
+                save_graph_repro(source, original, (example,), "inductor")
+            self.assertIn("torch.randint", path.read_text())
+            gm = load_graph_module(path, tracing_mode="real")
+            self.assertIsNotNone(gm)
+            buffer = next(gm.buffers())
+            self.assertEqual(buffer.shape, value.shape)
+            self.assertEqual(buffer.dtype, torch.int64)
+            self.assertEqual(gm(value.to(buffer.device))[0].shape, value.shape)
+
+    @parametrize("function_name", ["ceil", "floor"])
+    def test_native_runnable_symbolic_math_aliases(self, function_name):
+        import math
+        from torch._dynamo.repro.after_aot import save_graph_repro
+        from torch.fx.experimental.proxy_tensor import make_fx
+
+        function = getattr(math, function_name)
+
+        def model(x):
+            return (x * function(torch.sym_float(x.shape[0]) / 3),)
+
+        example = torch.ones(4)
+        original = make_fx(model, tracing_mode="symbolic")(example)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runnable.txt"
+            with path.open("w") as source:
+                save_graph_repro(source, original, (example,), "inductor")
+            self.assertIn(f"math_{function_name}", path.read_text())
+            gm = load_graph_module(path, tracing_mode="real")
+            self.assertIsNotNone(gm)
+            self.assertEqual(gm(example), model(example))
+
+    @parametrize("overload", ["", ".default", ".Tensor"])
+    def test_graph_loader_accepts_registered_custom_operators(self, overload):
+        from torch.library import _scoped_library
+
+        namespace = "bb_loader_test" + (overload.replace(".", "_") or "_packet")
+        source = f'''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[2]cpu"):
+        return (torch.ops.{namespace}.scale{overload}(x),)
+'''
+        with _scoped_library(namespace, "DEF") as library:
+            library.define("scale(Tensor x) -> Tensor")
+            library.define("scale.Tensor(Tensor x) -> Tensor")
+            library.impl("scale", lambda x: x * 2, "CompositeExplicitAutograd")
+            library.impl("scale.Tensor", lambda x: x * 2, "CompositeExplicitAutograd")
+            graph_cls = load_graph_class_from_source(source, "test_graph.py")
+            x = torch.ones(2)
+            self.assertEqual(graph_cls()(x), (x * 2,))
+
+    def test_graph_loader_accepts_explicit_custom_operator_dependency(self):
+        source = '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[2]cpu"):
+        return (torch.ops.bb_loader_missing.scale.default(x),)
+'''
+        graph_cls = load_graph_class_from_source(
+            source, "test_graph.py",
+            custom_ops=frozenset({
+                "torch.ops.bb_loader_missing.scale",
+                "torch.ops.bb_loader_missing.scale.default",
+            }),
+        )
+        self.assertEqual(graph_cls.__name__, "GraphModule")
+
+    def test_graph_loader_rejects_mutation_and_unknown_operator_namespaces(self):
+        sources = (
+            '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[2, 2]cpu"):
+        self.value = x
+        return (x,)
+''',
+            '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[2, 2]cpu"):
+        return (torch.ops.unapproved.execute.default(x),)
+''',
+            '''
+class GraphModule(
+    torch.nn.Module,
+    torch.serialization.os.system("touch should-not-exist") or object,
+):
+    def forward(self, x: "f32[2, 2]cpu"):
+        return (x,)
+''',
+            '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[2, 2]cpu"):
+        leaked = torch.serialization.os.environ["BB_REVIEW_SECRET"]
+        return (torch.ops.aten.scalar_tensor.default(leaked == "secret"),)
+''',
+            '''
+class GraphModule(torch.nn.Module):
+    def forward(self, x: "f32[2, 2]cpu"):
+        alias = torch
+        leaked = alias.serialization.os.environ["BB_REVIEW_SECRET"]
+        return (torch.ops.aten.scalar_tensor.default(leaked == "secret"),)
+''',
+        )
+
+        for source in sources:
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "mutate|unsupported call|unsupported torch|one Module base",
+                ):
+                    load_graph_class_from_source(source, "test_graph.py")
     def test_loader_preserves_dynamism_symint_shares_tensor_dim(self):
         """Idempotence regression: a saved graph with a symint input shared
         with a tensor dynamic dim (s0 in both `Sym(s0)` and `f32[2, s0]`) MUST
@@ -660,7 +2534,7 @@ class RecaptureFullGraphsTests(unittest.TestCase):
         return {d.name: d for d in canon.iterdir()} if canon.exists() else {}
 
 
-class TestBuildSymbolicInputs(unittest.TestCase):
+class TestBuildSymbolicInputs(TestCase):
     """Unit tests for _build_symbolic_inputs symbol resolution (CPU, no CUDA).
 
     Regression coverage for the symint/stride/hint resolution bugs where a
@@ -789,7 +2663,7 @@ class TestBuildSymbolicInputs(unittest.TestCase):
         self.assertIsNone(self._build(specs, {"s0": 8}))
 
 
-class TestSidecarSymbolHints(unittest.TestCase):
+class TestSidecarSymbolHints(TestCase):
     """Sidecar point values remain typed and separate from optimizer hints."""
 
     def _hints(self, symbols):
@@ -833,5 +2707,266 @@ class TestSidecarSymbolHints(unittest.TestCase):
             {})
 
 
+class TestNativeLeafModules(TestCase):
+    def test_retained_random_parameter_restores_exact_values(self, device):
+        from full_graph_harness import instantiate_full_graph, load_full_graph_definition
+
+        source = '''class Repro(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.randn([2]))
+    def forward(self, x):
+        return (torch.ops.aten.mul.Tensor(x, self.weight),)
+def load_args(reader):
+    buf = reader.storage("buf", torch.float32, 8)
+    reader.tensor(buf, (2,), (1,))  # x
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source)
+            paired = _write(root / "annotations.py", source[:source.index("def load_args")].replace(
+                "def forward(self, x):", 'def forward(self, x: "f32[2][1]"):'))
+            gm = load_graph_module(path, annotation_path=paired, tracing_mode="symbolic")
+            self.assertIsNotNone(gm)
+            expected = gm.meta["better_benchmark_source_tensor_attrs"]["weight"].to(device)
+            state = _CaptureState(str(root / "capture"), graph_dir=str(root / "graphs"), validate=False)
+            saved = state.capture_full_graph(gm, validate_partitions=False)
+            restored = instantiate_full_graph(load_full_graph_definition(saved), default_device=device).to(device)
+            self.assertEqual(restored.weight, expected)
+            self.assertEqual(restored(torch.ones(2, device=device))[0], expected)
+
+    def test_native_runnable_leaf_modules(self, device):
+        from torch._dynamo.debug_utils import NNModuleToString
+        from full_graph_harness import instantiate_full_graph, load_full_graph_definition
+
+        class Network(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.layer = torch.nn.Linear(3, 2)
+                self.activation = torch.nn.ReLU()
+
+            def forward(self, x):
+                return self.activation(self.layer(x))
+
+        gm = torch.fx.symbolic_trace(Network().to(device))
+        source = NNModuleToString.convert(gm)
+        graph_cls = load_graph_class_from_source(source, "native_modules.py")
+        instance = graph_cls()
+        x = torch.randn(4, 3, device=device)
+        self.assertEqual(instance(x), instance.activation(instance.layer(x)))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = _write(root / "graph.py", source + '''
+def load_args(reader):
+    buf = reader.storage("buf", torch.float32, 48)
+    reader.tensor(buf, (4, 3), (3, 1))  # x
+''')
+            paired = _write(root / "annotations.py", source.replace(
+                "def forward(self, x):", 'def forward(self, x: "f32[s0, 3][3, 1]"):'))
+            captured = load_graph_module(path, annotation_path=paired, tracing_mode="symbolic")
+            self.assertIsNotNone(captured)
+            attrs = captured.meta["better_benchmark_source_tensor_attrs"]
+            expected_weight = attrs["layer.weight"].to(device)
+            expected_bias = attrs["layer.bias"].to(device)
+            expected_output = torch.nn.functional.linear(x, expected_weight, expected_bias).relu()
+            for generation in range(2):
+                state = _CaptureState(str(root / f"capture{generation}"),
+                                      graph_dir=str(root / f"graphs{generation}"), validate=False)
+                path = Path(state.capture_full_graph(captured, validate_partitions=False))
+                restored = instantiate_full_graph(load_full_graph_definition(path), default_device=device).to(device)
+                self.assertIsInstance(restored.layer.weight, torch.nn.Parameter)
+                self.assertEqual(restored.layer.weight, expected_weight)
+                self.assertEqual(restored(x), expected_output)
+                captured = load_graph_module(path, tracing_mode="symbolic")
+                self.assertIsNotNone(captured)
+
+
+    @parametrize("kind,size", [("buffer", 3), ("buffer", 4097), ("parameter", 4097)])
+    def test_native_runnable_tensor_initializers(self, device, kind, size):
+        from full_graph_harness import load_graph_class_from_source
+        from torch._dynamo.repro.after_aot import save_graph_repro
+        from torch.fx.experimental.proxy_tensor import make_fx
+
+        class Model(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                value = torch.ones(size, device=device)
+                if kind == "buffer":
+                    self.register_buffer("weight", value)
+                else:
+                    self.weight = torch.nn.Parameter(value)
+
+            def forward(self, x):
+                return (x + self.weight,)
+
+        example = torch.zeros(size, device=device)
+        original = make_fx(Model())(example)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runnable.txt"
+            with path.open("w") as source:
+                save_graph_repro(source, original, (example,), "inductor")
+            if kind == "buffer" and size == 4097:
+                self.assertIn("torch.randn", path.read_text())
+            instance = load_graph_class_from_source(path.read_text(), path)()
+            value = next(instance.buffers()) if kind == "buffer" else next(instance.parameters())
+            self.assertEqual(value.device, torch.device(device))
+            gm = load_graph_module(path, tracing_mode="real")
+            self.assertIsNotNone(gm)
+            value = next(gm.buffers()) if kind == "buffer" else next(gm.parameters())
+            self.assertEqual(value.shape, (size,))
+            self.assertEqual(value.dtype, torch.float32)
+            replay_input = example.to(value.device)
+            self.assertEqual(gm(replay_input)[0], replay_input + value)
+
+    @parametrize("name,observer,dtype_name,qscheme,extra", (
+            ("FakeQuantize", "MinMaxObserver", "quint8", "per_tensor_affine", ""),
+            ("FakeQuantize", "HistogramObserver", "quint8", "per_tensor_symmetric", ""),
+            ("FakeQuantize", "PerChannelMinMaxObserver", "qint8", "per_channel_affine", ", ch_axis=0"),
+            ("FakeQuantize", "MovingAveragePerChannelMinMaxObserver", "quint8",
+             "per_channel_affine_float_qparams", ", ch_axis=0"),
+            ("FusedMovingAvgObsFakeQuantize", "MovingAverageMinMaxObserver", "quint8", "per_tensor_affine", ""),
+            ("FusedMovingAvgObsFakeQuantize", "MovingAveragePerChannelMinMaxObserver", "qint8",
+             "per_channel_symmetric", ", ch_axis=0"),
+        ))
+    def test_synthetic_native_fake_quant_modules(self, device, name, observer, dtype_name, qscheme, extra):
+        quant_min, quant_max = (-128, 127) if dtype_name == "qint8" else (0, 255)
+        is_dynamic = observer == "MinMaxObserver"
+        reduce_range = name == "FusedMovingAvgObsFakeQuantize" and observer == "MovingAverageMinMaxObserver"
+        source = f'''class Repro(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer = torch.ao.quantization.fake_quantize.{name}(observer=torch.ao.quantization.observer.{observer}, quant_min={quant_min}, quant_max={quant_max}, dtype=torch.{dtype_name}, qscheme=torch.{qscheme}, is_dynamic={is_dynamic}, reduce_range={reduce_range}{extra}).to("{device}")
+    def forward(self, x):
+        return self.layer(x)
+'''
+        instance = load_graph_class_from_source(source, "native_fake_quant.py")()
+        self.assertIsInstance(instance.layer, getattr(torch.ao.quantization.fake_quantize, name))
+        self.assertIsInstance(instance.layer.activation_post_process,
+                              getattr(torch.ao.quantization.observer, observer))
+        self.assertEqual(instance.layer.dtype, getattr(torch, dtype_name))
+        self.assertEqual(instance.layer.qscheme, getattr(torch, qscheme))
+        self.assertEqual(instance.layer.is_dynamic, is_dynamic)
+        self.assertEqual(instance.layer.quant_max, quant_max // 2 if reduce_range else quant_max)
+        self.assertTrue(all(str(buffer.device) == str(torch.device(device))
+                            for buffer in instance.layer.buffers()))
+        x = torch.tensor([[-1.0, 0.0, 1.0], [-2.0, 0.5, 2.0]], device=device)
+        self.assertEqual(instance(x), instance.layer(x))
+
+
+    @parametrize(
+        "path,dim,extra,backend",
+        [(f"torch.ao.nn.qat.modules.conv.Conv{dim}d", dim, "", backend)
+         for dim in (1, 2, 3) for backend in ("fbgemm", "qnnpack", "onednn")]
+        + [(f"torch.ao.nn.intrinsic.qat.modules.conv_fused.{name}{dim}d", dim,
+            ", eps=1e-5, momentum=0.1, freeze_bn=False" if "Bn" in name else "", backend)
+           for name in ("ConvBn", "ConvBnReLU", "ConvReLU") for dim in (1, 2, 3)
+           for backend in ("fbgemm", "qnnpack", "onednn")]
+        + [("torch.ao.nn.qat.modules.linear.Linear", 0, "", backend)
+           for backend in ("fbgemm", "x86", "qnnpack", "onednn")]
+        + [("torch.ao.nn.intrinsic.qat.modules.linear_relu.LinearReLU", 0, "", backend)
+           for backend in ("fbgemm", "qnnpack", "onednn")],
+    )
+    def test_synthetic_native_qat_modules(self, device, path, dim, extra, backend):
+        from torch._subclasses.fake_tensor import FakeTensorMode
+
+        args = "2, 3, bias=True" if not dim else (
+            f"2, 3, kernel_size={(1,) * dim!r}, stride={(1,) * dim!r}, "
+            f"padding={(0,) * dim!r}, dilation={(1,) * dim!r}, groups=1, bias=True, padding_mode='zeros'{extra}")
+        source = f'''class Repro(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer = {path}({args}, qconfig=torch.ao.quantization.get_default_qat_qconfig('{backend}')).to("{device}")
+    def forward(self, x):
+        return self.layer(x)
+'''
+        instance = load_graph_class_from_source(source, "native_qat.py")()
+        self.assertEqual(f"{type(instance.layer).__module__}.{type(instance.layer).__name__}", path)
+        self.assertEqual(repr(instance.layer.qconfig),
+                         repr(torch.ao.quantization.get_default_qat_qconfig(backend)))
+        self.assertEqual(str(instance.layer.weight.device), str(torch.device(device)))
+        with FakeTensorMode():
+            fake_instance = load_graph_class_from_source(source, "native_qat_fake.py")()
+            self.assertEqual(type(fake_instance.layer), type(instance.layer))
+            self.assertEqual(str(fake_instance.layer.weight.device), str(torch.device(device)))
+        x = torch.ones((2, 2, *((2,) * dim)) if dim else (2, 2), device=device)
+        self.assertEqual(instance(x).shape, (2, 3, *((2,) * dim)) if dim else (2, 3))
+
+
+
+class TestSparseAliasInputs(TestCase):
+    @dtypes(torch.uint16, torch.uint32, torch.uint64, torch.int64)
+    @parametrize("layout", ["sparse", "tiled"])
+    def test_sparse_aliases_preserve_unsigned_values(self, device, dtype, layout):
+        from full_graph_harness import make_inputs_from_full_graph_specs
+
+        specs = [
+            {"kind": "tensor", "name": f"x{i}", "shape": [3], "stride": [stride],
+             "dtype": str(dtype).removeprefix("torch."), "device": device, "alias_group": 0,
+             "storage_offset": offset, "gen": {"kind": "constant", "value": i}}
+            for i, (stride, offset) in enumerate([(2, 0), (3, 10)])
+        ]
+        if layout == "tiled":
+            for i, spec in enumerate(specs):
+                spec.update(shape=[3, 3], stride=[6, 1], storage_offset=i * 3)
+        inputs = make_inputs_from_full_graph_specs(specs, default_device=device)
+        self.assertEqual(inputs[0].untyped_storage().data_ptr(),
+                         inputs[1].untyped_storage().data_ptr())
+        for i, tensor in enumerate(inputs):
+            self.assertEqual(tensor, torch.full(specs[i]["shape"], i, dtype=dtype, device=device))
+            self.assertEqual(tensor.stride(), tuple(specs[i]["stride"]))
+            self.assertEqual(tensor.storage_offset(), specs[i]["storage_offset"])
+
+
+    @dtypes(torch.int64)
+    def test_tiled_overlaps_intersect_only_shared_columns(self, device, dtype):
+        from full_graph_harness import make_inputs_from_full_graph_specs
+
+        specs = [
+            {"kind": "tensor", "name": f"x{i}", "shape": [3, 3], "stride": [8, 1],
+             "dtype": "int64", "device": device, "alias_group": 0,
+             "storage_offset": i * 2, "gen": {"kind": "index", "low": low, "high": high}}
+            for i, (low, high) in enumerate([(0, 2), (0, 4), (2, 4)])
+        ]
+        a, b, c = make_inputs_from_full_graph_specs(specs, default_device=device)
+        self.assertEqual(a[:, 2], b[:, 0])
+        self.assertEqual(b[:, 2], c[:, 0])
+        self.assertTrue(bool(((a >= 0) & (a < 2)).all()))
+        self.assertTrue(bool(((b >= 0) & (b < 4)).all()))
+        self.assertTrue(bool(((c >= 2) & (c < 4)).all()))
+
+    @dtypes(torch.int64)
+    def test_segmented_permutations_keep_one_logical_order(self, device, dtype):
+        from full_graph_harness import make_inputs_from_full_graph_specs
+
+        specs = [
+            {"kind": "tensor", "name": "x", "shape": [5], "stride": [1],
+             "storage_offset": 6, "dtype": "int64", "device": device,
+             "alias_group": 0, "gen": {"kind": "permutation"}},
+            {"kind": "tensor", "name": "y", "shape": [2, 2], "stride": [8, 1],
+             "storage_offset": 20, "dtype": "int64", "device": device,
+             "alias_group": 0, "gen": {"kind": "permutation"}},
+        ]
+        x, y = make_inputs_from_full_graph_specs(specs, default_device=device)
+        self.assertEqual(x.sort().values, torch.arange(5, device=device))
+        self.assertEqual(y.flatten().sort().values, torch.arange(4, device=device))
+
+    def test_complex_alias_enumeration_is_bounded(self, device):
+        from full_graph_harness import make_inputs_from_full_graph_specs
+        from roundtrip_validation import fake_tensor_ctx
+
+        specs = [
+            {"kind": "tensor", "name": f"x{i}", "shape": [1_000_000, 1_000_000],
+             "stride": [2, 3], "dtype": "int64", "device": device,
+             "alias_group": 0, "storage_offset": i, "gen": {"kind": "constant", "value": i}}
+            for i in range(2)
+        ]
+        with fake_tensor_ctx(), self.assertRaisesRegex(ValueError, "complex aliased layouts.*unsupported"):
+            make_inputs_from_full_graph_specs(specs, default_device=device)
+
+
+instantiate_device_type_tests(TestNativeLeafModules, globals(), only_for=("cpu", "cuda"))
+instantiate_device_type_tests(TestSparseAliasInputs, globals(), only_for=("cpu", "cuda"))
+
+
 if __name__ == "__main__":
-    unittest.main()
+    run_tests()

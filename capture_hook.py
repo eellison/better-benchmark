@@ -22,6 +22,7 @@ The captured repros are standalone .py files with class Repro + make_inputs().
 After capture, merge them into the canonical set with:
     python merge_captures.py /tmp/captures/my_model --canonical-dir repros/
 """
+import ast
 import collections
 import contextlib
 import copy
@@ -51,6 +52,7 @@ from full_graph_harness import (
     _harvest_shape_env as _harvest_shape_env,
     _raise_unsupported_symfloat as _raise_unsupported_symfloat,
     _symfloat_replay_dtype as _symfloat_replay_dtype,
+    _source_symbol_observations,
 )
 from input_codec import index_gen_from_observed
 from replay_dependencies import replay_dependencies
@@ -533,6 +535,16 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
     # Live ShapeEnv seen during this extraction (any SymInt dim/stride/input).
     # Harvested once into the graph-level symbolic block at the end.
     _seen_shape_env = [None]
+    source_observations = (gm.meta or {}).get("better_benchmark_source_symbol_observations")
+    if source_observations is None:
+        source_observations = _source_symbol_observations((gm.meta or {}).get("better_benchmark_input_specs") or [])
+
+    def _source_bindings(shape_env):
+        return {
+            symbol: source_observations[source.local_name]
+            for symbol, sources in shape_env.var_to_sources.items()
+            for source in sources if getattr(source, "local_name", None) in source_observations
+        }
 
     def _note_env(x):
         se = _shape_env_of(x)
@@ -552,6 +564,10 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
             node = x.node
             shape_env = node.shape_env
             expr = node.expr
+            replaced = expr.xreplace(_source_bindings(shape_env))
+            if (isinstance(replaced, (int, float)) and not isinstance(replaced, bool)
+                    or getattr(replaced, "is_number", False)):
+                return float(replaced) if isinstance(x, torch.SymFloat) else int(replaced)
             real_vals = getattr(
                 shape_env, "real_tensor_prop_unbacked_vals", {}) or {}
             if real_vals:
@@ -676,7 +692,7 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
                             f"storage capacity for input {name!r}")
                     if isinstance(ssz, torch.SymInt):
                         _note_env(ssz)
-                        ssz = ssz.node.hint        # int by construction
+                        ssz = _resolve_sym(ssz)
                     if ssz is not None:
                         placeholder_info[name]["_storage_nbytes"] = int(ssz)
         elif val is not None and isinstance(
@@ -892,8 +908,14 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
     # Harvest the graph-level symbolic block from whatever live ShapeEnv we
     # saw (None for a fully static partition). Fold in any lifted-shape-param
     # exprs so the whole symbolic story for this region is one object.
+    shape_env_block = _harvest_shape_env(_seen_shape_env[0])
+    if shape_env_block is not None:
+        for symbol, value in _source_bindings(_seen_shape_env[0]).items():
+            definition = shape_env_block["symbols"].get(symbol.name)
+            if definition is not None:
+                definition["observed_value" if definition.get("unbacked") else "hint"] = value
     shape_env_block = _scope_shape_env_block(
-        _harvest_shape_env(_seen_shape_env[0]), placeholder_info,
+        shape_env_block, placeholder_info,
         shape_param_exprs)
     if shape_param_exprs:
         if shape_env_block is None:
@@ -2388,6 +2410,106 @@ if __name__ == "__main__":
         # lossy text-parsing the project bans for graphs.
         return filepath, shapes_config_line, compact_inputs, alias_group_nbytes
 
+    def capture_full_graph(
+        self,
+        gm: fx.GraphModule,
+        *,
+        components=None,
+        constant_folded=None,
+        constant_inputs=None,
+        validate_partitions: bool = True,
+    ):
+        """Write and validate one full graph without requiring partition capture."""
+        if not self.graph_dir:
+            return None
+        full_graph_path = os.path.join(
+            self.graph_dir, f"full_graph_{self.graph_counter:03d}.py"
+        )
+        self.graph_counter += 1
+        try:
+            self._write_full_graph(
+                full_graph_path, gm, components=components,
+                constant_folded=constant_folded, constant_inputs=constant_inputs,
+                validate_partitions=validate_partitions,
+            )
+        except Exception:
+            for path in (full_graph_path, os.path.splitext(full_graph_path)[0] + ".meta.json"):
+                if os.path.exists(path):
+                    os.unlink(path)
+            raise
+        return full_graph_path
+
+    def _write_full_graph(
+        self, full_graph_path, gm, *, components, constant_folded,
+        constant_inputs, validate_partitions,
+    ):
+        full_code = (gm.meta or {}).get("better_benchmark_source_code")
+        if full_code is None:
+            full_code = _print_readable(
+                gm,
+                self.strip_source_locations,
+                include_stride=True,
+                include_device=True,
+            )
+            if full_code.lstrip().startswith("class <lambda>"):
+                full_code = full_code.replace("class <lambda>", "class Repro", 1)
+        elif self.strip_source_locations:
+            full_code = ast.unparse(ast.parse(full_code))
+        with open(full_graph_path, "w") as f:
+            f.write(full_code)
+
+        from full_graph_harness import (
+            infer_full_graph_source,
+            write_full_graph_metadata,
+        )
+
+        placeholder_info = placeholder_info_from_gm(gm)
+        index_bound_exprs: dict[str, str] = {}
+        index_bounds = infer_index_bounds_from_gm(
+            gm, placeholder_info, exprs_out=index_bound_exprs,
+        )
+        permutation_exprs: dict[str, str] = {}
+        with graph_guards_suppressed(gm):
+            permutation_indices = infer_permutation_indices_from_gm(
+                gm, placeholder_info, exprs_out=permutation_exprs,
+            )
+        extra = {
+            "source": infer_full_graph_source(full_graph_path),
+            "replay_dependencies": replay_dependencies(gm, source=full_code),
+            "source_locations_stripped": self.strip_source_locations,
+        }
+        if components is not None:
+            extra["node_accounting"] = graph_node_accounting(
+                gm, components, constant_folded=constant_folded,
+            )
+        if constant_inputs is not None:
+            extra["constant_inputs"] = constant_inputs
+        write_full_graph_metadata(
+            full_graph_path,
+            gm,
+            extra=extra,
+            index_bounds=index_bounds,
+            index_bound_exprs=index_bound_exprs,
+            permutation_indices=permutation_indices,
+            permutation_exprs=permutation_exprs,
+            observed_stats=self._current_observed_stats or {},
+            source_input_specs=(gm.meta or {}).get(
+                "better_benchmark_input_specs"
+            ),
+        )
+
+        from roundtrip_validation import run_write_gate
+
+        verdict = run_write_gate(
+            full_graph_path,
+            original_gm=gm if validate_partitions else None,
+            validate_execution=not validate_partitions,
+        )
+        if verdict.get("status") not in {"ok", "requires_bindings"}:
+            raise RuntimeError(
+                f"full graph round-trip validation failed: {verdict.get('reason')}"
+            )
+
     def process_graph(
         self,
         gm: fx.GraphModule,
@@ -2430,77 +2552,11 @@ if __name__ == "__main__":
         # Retain the filename as structured provenance for every partition
         # occurrence cut from this graph.
         if self.graph_dir:
-            full_graph_name = f"full_graph_{self.graph_counter:03d}.py"
-            full_graph_path = os.path.join(self.graph_dir, full_graph_name)
-            self.graph_counter += 1
-            try:
-                full_code = _print_readable(
-                    gm,
-                    self.strip_source_locations,
-                    include_stride=True,
-                    include_device=True,
-                )
-                with open(full_graph_path, "w") as f:
-                    f.write(full_code)
-                source_graph_name = full_graph_name
-                try:
-                    from full_graph_harness import (
-                        infer_full_graph_source,
-                        write_full_graph_metadata,
-                    )
-
-                    placeholder_info = placeholder_info_from_gm(gm)
-                    index_bound_exprs: dict[str, str] = {}
-                    index_bounds = infer_index_bounds_from_gm(
-                        gm, placeholder_info, exprs_out=index_bound_exprs)
-                    permutation_exprs: dict[str, str] = {}
-                    with graph_guards_suppressed(gm):
-                        permutation_indices = infer_permutation_indices_from_gm(
-                            gm, placeholder_info, exprs_out=permutation_exprs)
-                    write_full_graph_metadata(
-                        full_graph_path,
-                        gm,
-                        extra={
-                            "source": infer_full_graph_source(full_graph_path),
-                            "node_accounting": graph_node_accounting(
-                                gm, components, constant_folded=folded),
-                            "replay_dependencies": replay_dependencies(gm),
-                            "source_locations_stripped": self.strip_source_locations,
-                            **({"constant_inputs": constant_inputs}
-                               if constant_inputs is not None else {}),
-                        },
-                        index_bounds=index_bounds,
-                        index_bound_exprs=index_bound_exprs,
-                        permutation_indices=permutation_indices,
-                        permutation_exprs=permutation_exprs,
-                        observed_stats=self._current_observed_stats or {},
-                    )
-                except Exception as exc:
-                    print(
-                        f"[capture_hook] WARNING: could not write full graph metadata "
-                        f"for {full_graph_path}: {exc}",
-                        file=sys.stderr,
-                    )
-                # Validate-before-write gate: reload the just-written artifact,
-                # run input round-trip (A) + partition round-trip (C) against
-                # the live gm, stamp the sidecar "roundtrip": "ok"|"failed: ..".
-                # Never deletes the artifact; failures WARN loudly on stderr.
-                try:
-                    from roundtrip_validation import run_write_gate
-
-                    run_write_gate(full_graph_path, original_gm=gm)
-                except Exception as exc:
-                    print(
-                        f"[capture_hook] WARNING: round-trip gate unavailable "
-                        f"for {full_graph_path}: {exc}",
-                        file=sys.stderr,
-                    )
-            except Exception as exc:
-                print(
-                    f"[capture_hook] WARNING: could not write full graph "
-                    f"{full_graph_path}: {exc}",
-                    file=sys.stderr,
-                )
+            full_graph_path = self.capture_full_graph(
+                gm, components=components, constant_folded=folded,
+                constant_inputs=constant_inputs,
+            )
+            source_graph_name = os.path.basename(full_graph_path)
         # Shared partitioning + hashing (see module-level helpers above):
         # this is the single source of truth for how graphs are cut into
         # canonical repros and how each partition is content-addressed.
