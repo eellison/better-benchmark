@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "source": "hf",
+  "model": "zai-org/GLM-5.3-prefix8-bf16-sdpa-grouped-mm-b1-s4096",
+  "patterns": [
+    "07ff1c87f26c",
+    "0c42631754cc",
+    "14ee7f53be4e",
+    "16d10c64f578",
+    "318dda72dfa7",
+    "52261b91b98d",
+    "61bb3c4b800a",
+    "6ac60c4fdb61",
+    "7c39bacfff54",
+    "8279cdb858e9",
+    "841758d42346",
+    "95d8c4fd1be1",
+    "aabfa6515a4b",
+    "ab665efdb5ca",
+    "b84e6e645566",
+    "bcc89799fa9d",
+    "c268781092b9",
+    "d28c6a07654f",
+    "e0d61cf91463",
+    "fb2e12160d9f",
+    "fdff2be319bd",
+    "fec608a3549a"
+  ],
+  "graphs": [
+    "full_graph_000.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json"
+  },
+  "mode": "infer"
+}

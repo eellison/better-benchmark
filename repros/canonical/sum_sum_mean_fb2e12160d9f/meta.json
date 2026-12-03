@@ -1,0 +1,46 @@
+{
+  "pattern_hash": "fb2e12160d9f",
+  "kind": "reduction",
+  "reduction_types": [
+    "sum",
+    "sum",
+    "mean"
+  ],
+  "n_ops": 30,
+  "origin_ops": [
+    "aten.add.Tensor",
+    "aten.add.Tensor",
+    "aten.add.Tensor",
+    "aten.add.Tensor",
+    "aten.div.Tensor",
+    "aten.empty.memory_format",
+    "aten.gather.default",
+    "aten.index.Tensor",
+    "aten.index.Tensor",
+    "aten.index_put.default",
+    "aten.mean.dim",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.pow.Tensor_Scalar",
+    "aten.reshape.default",
+    "aten.reshape.default",
+    "aten.reshape.default",
+    "aten.reshape.default",
+    "aten.reshape.default",
+    "aten.reshape.default",
+    "aten.rsqrt.default",
+    "aten.sum.dim_IntList",
+    "aten.sum.dim_IntList",
+    "aten.unsqueeze.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.iota.default"
+  ],
+  "n_models": 1,
+  "models": [
+    "hf/infer/zai-org/GLM-5.3-prefix8-bf16-sdpa-grouped-mm-b1-s4096"
+  ]
+}

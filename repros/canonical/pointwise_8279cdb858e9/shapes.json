@@ -1,0 +1,70 @@
+{
+  "points": [
+    {
+      "shape_hash": "e8d982c0",
+      "models": {
+        "hf/infer/zai-org/GLM-5.3-prefix8-bf16-sdpa-grouped-mm-b1-s4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "bitwise_and",
+                "bitwise_and_1",
+                "bitwise_and_2",
+                "bitwise_not",
+                "bitwise_not_1",
+                "convert_element_type_26",
+                "convert_element_type_27",
+                "eq",
+                "expand",
+                "expand_1",
+                "expand_8",
+                "full_default",
+                "full_default_1",
+                "full_default_2",
+                "full_default_3",
+                "full_default_4",
+                "getitem_13",
+                "index",
+                "index_1",
+                "index_2",
+                "index_3",
+                "iota_1",
+                "iota_3",
+                "iota_4",
+                "le",
+                "scatter",
+                "select",
+                "squeeze_1",
+                "topk",
+                "unsqueeze_1",
+                "unsqueeze_19",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4",
+                "unsqueeze_5",
+                "unsqueeze_6",
+                "unsqueeze_7",
+                "unsqueeze_8",
+                "unsqueeze_9",
+                "view_25",
+                "where",
+                "where_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[1,4096],"i64"],
+        [[1,4096],"i64"],
+        [[4096,1,4096],"f32"],
+        ["S",[1,-1,4096,4096]],
+        ["S",[1,4096,1,4096]],
+        ["S",[1,4096,4096]],
+        ["S",[1,64,4096,4096]]
+      ]
+    }
+  ]
+}
