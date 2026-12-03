@@ -1,0 +1,134 @@
+{
+  "points": [
+    {
+      "shape_hash": "9b43d121",
+      "models": {
+        "hf/infer/zai-org/GLM-5.3-prefix8-bf16-sdpa-grouped-mm-b1-s4096": {
+          "occurrences": 3,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_93",
+                "add_96",
+                "add_97",
+                "add_98",
+                "convert_element_type_247",
+                "convert_element_type_256",
+                "convert_element_type_257",
+                "div_15",
+                "empty_10",
+                "gather_47",
+                "index_14",
+                "index_15",
+                "index_put_3",
+                "iota_20",
+                "mean_28",
+                "mul_178",
+                "mul_180",
+                "mul_182",
+                "mul_183",
+                "pow_29",
+                "rsqrt_32",
+                "sum_11",
+                "sum_12",
+                "unsqueeze_72",
+                "view_245",
+                "view_247",
+                "view_248",
+                "view_254",
+                "view_255",
+                "view_260"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_63",
+                "add_66",
+                "add_67",
+                "add_68",
+                "convert_element_type_171",
+                "convert_element_type_180",
+                "convert_element_type_181",
+                "div_7",
+                "empty_6",
+                "gather_23",
+                "index_8",
+                "index_9",
+                "index_put_1",
+                "iota_12",
+                "mean_20",
+                "mul_126",
+                "mul_128",
+                "mul_130",
+                "mul_131",
+                "pow_21",
+                "rsqrt_23",
+                "sum_5",
+                "sum_6",
+                "unsqueeze_51",
+                "view_164",
+                "view_166",
+                "view_167",
+                "view_173",
+                "view_174",
+                "view_179"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_50",
+                "add_53",
+                "add_54",
+                "add_55",
+                "convert_element_type_138",
+                "convert_element_type_147",
+                "convert_element_type_148",
+                "div_3",
+                "empty_4",
+                "gather_11",
+                "index_5",
+                "index_6",
+                "index_put",
+                "iota_8",
+                "mean_16",
+                "mul_106",
+                "mul_108",
+                "mul_110",
+                "mul_111",
+                "pow_17",
+                "rsqrt_19",
+                "sum_2",
+                "sum_3",
+                "unsqueeze_43",
+                "view_130",
+                "view_132",
+                "view_133",
+                "view_139",
+                "view_140",
+                "view_145"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,256],"f32"],
+        [[4096,8],"i64",{"gen":["index",0,256]}],
+        [[32768],"i64",{"gen":["perm",32768]}],
+        [[32768,6144],"bf16"],
+        [[4096,6144],"bf16"],
+        [[1,4096,6144],"bf16"],
+        [[6144],"bf16"],
+        ["S",[32768]],
+        ["S",[4096,8,6144]],
+        ["S",[1,4096,6144]],
+        ["S",[1,4096,6144]],
+        ["S",[4096,6144]],
+        ["S",[4096,6144]]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "points": [
+    {
+      "shape_hash": "a12b9c26",
+      "models": {
+        "hf/infer/zai-org/GLM-5.3-prefix8-bf16-sdpa-grouped-mm-b1-s4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "bitwise_and_4",
+                "bitwise_and_5",
+                "bitwise_and_6",
+                "bitwise_and_7",
+                "bitwise_not_10",
+                "bitwise_not_4",
+                "bitwise_not_5",
+                "bitwise_not_6",
+                "bitwise_not_8",
+                "convert_element_type_100",
+                "convert_element_type_101",
+                "convert_element_type_128",
+                "convert_element_type_161",
+                "convert_element_type_194",
+                "expand_20",
+                "expand_22",
+                "expand_27",
+                "expand_32",
+                "full_default_10",
+                "full_default_11",
+                "full_default_12",
+                "full_default_13",
+                "full_default_14",
+                "full_default_15",
+                "full_default_29",
+                "full_default_30",
+                "full_default_31",
+                "full_default_45",
+                "full_default_46",
+                "full_default_47",
+                "full_default_9",
+                "getitem_49",
+                "scatter_2",
+                "scatter_3",
+                "scatter_5",
+                "scatter_7",
+                "select_2",
+                "squeeze_5",
+                "topk_2",
+                "unsqueeze_35",
+                "unsqueeze_38",
+                "unsqueeze_46",
+                "unsqueeze_54",
+                "view_95",
+                "where_25",
+                "where_4",
+                "where_44",
+                "where_5",
+                "where_6"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[1,1,4096,4096],"b8"],
+        [[4096,1,4096],"f32"],
+        ["S",[1,4096,1,4096]],
+        ["S",[1,4096,4096]],
+        ["S",[1,64,4096,4096]],
+        ["S",[1,4096,4096]],
+        ["S",[1,64,4096,4096]],
+        ["S",[1,4096,4096]],
+        ["S",[1,64,4096,4096]],
+        ["S",[1,4096,4096]],
+        ["S",[1,64,4096,4096]]
+      ]
+    }
+  ]
+}
