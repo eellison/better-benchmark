@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "source": "hf",
+  "model": "deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176",
+  "patterns": [
+    "075485bd5e4a",
+    "09545890aae7",
+    "0c147ea11338",
+    "13c9925c6dc5",
+    "15194fc480f9",
+    "28ab05b42509",
+    "2deaf9ae2c03",
+    "3f1f2ad3b0eb",
+    "4c380f1d9505",
+    "52a99e199d32",
+    "66926215b4fd",
+    "68f0d314fcff",
+    "72f5739877d6",
+    "7802e173c708",
+    "7b48de3a8ac8",
+    "7cceb2573ee2",
+    "8080cdfa1561",
+    "879b08a1d451",
+    "98e36ac65f6e",
+    "a6eeafb52f02",
+    "b65807c00e97",
+    "b9e08b48d06c",
+    "c907e21fafb2",
+    "cbd0b3297dd0",
+    "d1ae3410c60d",
+    "dd60aa50c16f",
+    "ec7c8d065fa1",
+    "ef1a2c093511",
+    "f5c2442024cb",
+    "f60562c047e0"
+  ],
+  "graphs": [
+    "full_graph_000.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json"
+  },
+  "mode": "infer"
+}

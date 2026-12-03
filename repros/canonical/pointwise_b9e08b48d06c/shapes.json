@@ -1,0 +1,90 @@
+{
+  "points": [
+    {
+      "shape_hash": "4398e93b",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 7,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "clone_85",
+                "permute_181",
+                "view_516",
+                "view_517",
+                "view_518"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "clone_70",
+                "permute_149",
+                "view_424",
+                "view_425",
+                "view_426"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "clone_59",
+                "permute_124",
+                "view_352",
+                "view_353",
+                "view_354"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "clone_44",
+                "permute_92",
+                "view_260",
+                "view_261",
+                "view_262"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "clone_33",
+                "permute_67",
+                "view_188",
+                "view_189",
+                "view_190"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "clone_18",
+                "permute_35",
+                "view_96",
+                "view_97",
+                "view_98"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "clone_9",
+                "permute_12",
+                "view_34",
+                "view_35",
+                "view_36"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[8,2176,1024],"bf16"],
+        ["S",[1,2176,8,1024]],
+        ["S",[1,2176,8192]],
+        ["S",[2176,8192]]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "points": [
+    {
+      "shape_hash": "268ea573",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_54",
+                "amax_1",
+                "bitwise_and",
+                "bitwise_and_1",
+                "bitwise_and_2",
+                "bitwise_and_3",
+                "cat_5",
+                "convert_element_type_30",
+                "div_40",
+                "eq",
+                "exp_1",
+                "expand",
+                "expand_1",
+                "expand_11",
+                "expand_12",
+                "full_default",
+                "full_default_1",
+                "full_default_2",
+                "full_default_3",
+                "getitem_9",
+                "gt",
+                "index",
+                "index_1",
+                "index_2",
+                "index_3",
+                "iota_1",
+                "iota_3",
+                "iota_4",
+                "le",
+                "max_1",
+                "mul_23",
+                "slice_12",
+                "sub_2",
+                "sub_4",
+                "sub_5",
+                "sum_42",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4",
+                "unsqueeze_5",
+                "unsqueeze_6",
+                "unsqueeze_7",
+                "unsqueeze_8",
+                "unsqueeze_9",
+                "view_23",
+                "view_24",
+                "view_25",
+                "where"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64,2176,2176],"bf16"],
+        [[1,2176],"i64"],
+        [[1,2176],"i64"],
+        [[64],"f32"],
+        ["S",[1,64,2176,2176]],
+        ["S",[1,-1,2176,2176]],
+        ["S",[1,-1,2176,-1]],
+        ["S",[1,64,2176,2176]],
+        ["S",[64,2176,2176]]
+      ]
+    }
+  ]
+}

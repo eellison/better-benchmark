@@ -1,0 +1,98 @@
+{
+  "points": [
+    {
+      "shape_hash": "1a83a491",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 2,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_610",
+                "add_611",
+                "amax_22",
+                "cat_67",
+                "cat_68",
+                "constant_pad_nd_default",
+                "convert_element_type_479",
+                "div_474",
+                "div_475",
+                "exp_37",
+                "expand_122",
+                "expand_123",
+                "full_default_26",
+                "full_default_27",
+                "ge_7",
+                "getitem_133",
+                "iota_21",
+                "max_6",
+                "mul_263",
+                "slice_217",
+                "slice_tensor",
+                "sub_30",
+                "sub_31",
+                "sum_481",
+                "unsqueeze_245",
+                "unsqueeze_246",
+                "view_408",
+                "view_413",
+                "view_414",
+                "view_415",
+                "where_29"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_383",
+                "add_384",
+                "amax_13",
+                "cat_37",
+                "cat_38",
+                "constant_pad_nd_default_3",
+                "convert_element_type_289",
+                "div_299",
+                "div_300",
+                "exp_22",
+                "expand_75",
+                "expand_76",
+                "full_default_8",
+                "full_default_9",
+                "ge_3",
+                "getitem_83",
+                "iota_12",
+                "max_4",
+                "mul_160",
+                "slice_121",
+                "slice_tensor_1",
+                "sub_19",
+                "sub_20",
+                "sum_304",
+                "unsqueeze_148",
+                "unsqueeze_149",
+                "view_244",
+                "view_249",
+                "view_250",
+                "view_251",
+                "where_7"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64,2176,2200],"bf16"],
+        [[1,2176],"i64"],
+        [[1,1,2176,2176],"bf16"],
+        [[64],"f32"],
+        ["S",[1,64,2176,2193]],
+        ["S",[1,1,2176,17]],
+        ["S",[1,-1,2176,-1]],
+        ["S",[1,64,2176,2193]],
+        ["S",[64,2176,2193]],
+        ["S",[0,7,0,0,0,0]]
+      ]
+    }
+  ]
+}

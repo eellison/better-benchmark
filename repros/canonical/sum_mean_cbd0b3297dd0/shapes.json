@@ -1,0 +1,47 @@
+{
+  "points": [
+    {
+      "shape_hash": "4289277d",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_783",
+                "add_784",
+                "add_785",
+                "convert_element_type_633",
+                "convert_element_type_634",
+                "convert_element_type_635",
+                "mean_58",
+                "mul_341",
+                "mul_342",
+                "mul_343",
+                "mul_344",
+                "pow_59",
+                "rsqrt_58",
+                "sigmoid_28",
+                "slice_301",
+                "sum_615",
+                "unsqueeze_319",
+                "view_546",
+                "view_547"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2176,4],"f32"],
+        [[1],"f32"],
+        [[4],"f32"],
+        [[1,2176,4,4096],"bf16"],
+        [[4096],"f32"],
+        ["S",[1,2176,4]],
+        ["S",[1,4096]]
+      ]
+    }
+  ]
+}

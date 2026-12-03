@@ -1,0 +1,73 @@
+{
+  "points": [
+    {
+      "shape_hash": "a41ccfad",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_733",
+                "add_777",
+                "add_780",
+                "add_781",
+                "add_782",
+                "convert_element_type_628",
+                "convert_element_type_632",
+                "div_604",
+                "empty_6",
+                "gather_30",
+                "index_26",
+                "index_27",
+                "index_put_6",
+                "iota_28",
+                "mean_57",
+                "mul_329",
+                "mul_330",
+                "mul_335",
+                "mul_337",
+                "mul_339",
+                "mul_340",
+                "pow_58",
+                "rsqrt_57",
+                "sigmoid_27",
+                "sum_613",
+                "sum_614",
+                "unsqueeze_316",
+                "unsqueeze_317",
+                "unsqueeze_318",
+                "view_531",
+                "view_533",
+                "view_534",
+                "view_540",
+                "view_543",
+                "view_544",
+                "view_545"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[1,2176,4],"f32",{"st":[52224,24,1],"off":4}],
+        [[],"f32",{"off":1}],
+        [[4],"f32",{"off":4}],
+        [[2176,256],"bf16"],
+        [[2176,6],"i64",{"gen":["index",0,256]}],
+        [[13056],"i64",{"gen":["perm",13056]}],
+        [[13056,4096],"bf16"],
+        [[2176,4096],"bf16"],
+        [[2176,4,4096],"bf16"],
+        ["S",[13056]],
+        ["S",[2176,6,4096]],
+        ["S",[1,2176,4096]],
+        ["S",[1,2176,4096]],
+        ["S",[1,2176,4,4096]],
+        ["S",[1,2176,16384]],
+        ["S",[2176,16384]]
+      ]
+    }
+  ]
+}
