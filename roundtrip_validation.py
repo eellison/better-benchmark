@@ -135,7 +135,7 @@ def trace_full_graph_fake(definition):
             input_specs, default_device="cuda"
         )
         with torch.no_grad():
-            return make_fx(instance, tracing_mode="fake")(*inputs)
+            return make_fx(instance, tracing_mode="fake", pre_dispatch=True)(*inputs)
 
 
 def derive_partitions(gm) -> list[dict[str, Any]]:

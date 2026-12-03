@@ -1,0 +1,175 @@
+{
+  "points": [
+    {
+      "shape_hash": "0e5d8e16",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 7,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_779",
+                "clamp_max_26",
+                "clamp_max_27",
+                "clamp_min_13",
+                "convert_element_type_618",
+                "convert_element_type_619",
+                "convert_element_type_622",
+                "convert_element_type_623",
+                "convert_element_type_624",
+                "convert_element_type_625",
+                "div_607",
+                "exp_49",
+                "mul_338",
+                "neg_52",
+                "view_536",
+                "view_538",
+                "view_539"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_663",
+                "clamp_max_22",
+                "clamp_max_23",
+                "clamp_min_11",
+                "convert_element_type_510",
+                "convert_element_type_511",
+                "convert_element_type_514",
+                "convert_element_type_515",
+                "convert_element_type_516",
+                "convert_element_type_517",
+                "div_519",
+                "exp_41",
+                "mul_278",
+                "neg_43",
+                "view_444",
+                "view_446",
+                "view_447"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_552",
+                "clamp_max_18",
+                "clamp_max_19",
+                "clamp_min_9",
+                "convert_element_type_428",
+                "convert_element_type_429",
+                "convert_element_type_432",
+                "convert_element_type_433",
+                "convert_element_type_434",
+                "convert_element_type_435",
+                "div_432",
+                "exp_34",
+                "mul_235",
+                "neg_36",
+                "view_372",
+                "view_374",
+                "view_375"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_436",
+                "clamp_max_14",
+                "clamp_max_15",
+                "clamp_min_7",
+                "convert_element_type_320",
+                "convert_element_type_321",
+                "convert_element_type_324",
+                "convert_element_type_325",
+                "convert_element_type_326",
+                "convert_element_type_327",
+                "div_344",
+                "exp_26",
+                "mul_175",
+                "neg_27",
+                "view_280",
+                "view_282",
+                "view_283"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_325",
+                "clamp_max_10",
+                "clamp_max_11",
+                "clamp_min_5",
+                "convert_element_type_238",
+                "convert_element_type_239",
+                "convert_element_type_242",
+                "convert_element_type_243",
+                "convert_element_type_244",
+                "convert_element_type_245",
+                "div_257",
+                "exp_19",
+                "mul_132",
+                "neg_20",
+                "view_208",
+                "view_210",
+                "view_211"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_210",
+                "clamp_max_6",
+                "clamp_max_7",
+                "clamp_min_3",
+                "convert_element_type_130",
+                "convert_element_type_131",
+                "convert_element_type_134",
+                "convert_element_type_135",
+                "convert_element_type_136",
+                "convert_element_type_137",
+                "div_169",
+                "exp_11",
+                "mul_72",
+                "neg_11",
+                "view_116",
+                "view_118",
+                "view_119"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_105",
+                "clamp_max_2",
+                "clamp_max_3",
+                "clamp_min_1",
+                "convert_element_type_61",
+                "convert_element_type_62",
+                "convert_element_type_65",
+                "convert_element_type_66",
+                "convert_element_type_67",
+                "convert_element_type_68",
+                "div_84",
+                "exp_5",
+                "mul_38",
+                "neg_5",
+                "view_54",
+                "view_56",
+                "view_57"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2176,2048],"bf16"],
+        [[2176,2048],"bf16"],
+        ["S",[1,2176,2048]],
+        ["S",[1,2176,2048]],
+        ["S",[2176,2048]]
+      ]
+    }
+  ]
+}

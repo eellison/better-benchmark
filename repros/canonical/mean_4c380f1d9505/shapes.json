@@ -1,0 +1,80 @@
+{
+  "points": [
+    {
+      "shape_hash": "cdba44be",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 4,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_601",
+                "convert_element_type_448",
+                "convert_element_type_449",
+                "mean_42",
+                "mul_245",
+                "mul_246",
+                "pow_43",
+                "rsqrt_42",
+                "view_386",
+                "view_387"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_374",
+                "convert_element_type_258",
+                "convert_element_type_259",
+                "mean_25",
+                "mul_142",
+                "mul_143",
+                "pow_26",
+                "rsqrt_25",
+                "view_222",
+                "view_223"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_154",
+                "convert_element_type_81",
+                "convert_element_type_82",
+                "mean_9",
+                "mul_48",
+                "mul_49",
+                "pow_10",
+                "rsqrt_9",
+                "view_68",
+                "view_69"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_49",
+                "convert_element_type_12",
+                "convert_element_type_13",
+                "mean_2",
+                "mul_14",
+                "mul_15",
+                "pow_3",
+                "rsqrt_2",
+                "view_6",
+                "view_7"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2176,1024],"bf16"],
+        [[1024],"f32"],
+        ["S",[1,2176,1024]],
+        ["S",[2176,1024]]
+      ]
+    }
+  ]
+}
