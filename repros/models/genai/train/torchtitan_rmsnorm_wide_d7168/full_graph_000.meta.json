@@ -1,0 +1,47 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[262144,7168],"bf16",{"n":"primals_1","x":{"storage_nbytes":3758096384}}],
+    [[7168],"bf16",{"n":"primals_2","x":{"storage_nbytes":14336}}]
+  ],
+  "outputs": [
+    [[262144,7168],"bf16",{"n":"output_0","x":{"storage_nbytes":3758096384}}],
+    [[262144,7168],"bf16",{"n":"output_1","x":{"storage_nbytes":3758096384}}],
+    [[7168],"bf16",{"n":"output_2","x":{"storage_nbytes":14336}}],
+    [[262144,1],"f32",{"n":"output_3","x":{"storage_nbytes":1048576}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_rmsnorm_wide_d7168",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 8,
+    "counts": {
+      "fusible_in_partition": 8,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Scalar": 1,
+        "aten.mean.dim": 1,
+        "aten.mul.Tensor": 2,
+        "aten.pow.Tensor_Scalar": 1,
+        "aten.rsqrt.default": 1,
+        "prims.convert_element_type.default": 2
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

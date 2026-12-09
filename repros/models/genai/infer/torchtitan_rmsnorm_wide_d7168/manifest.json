@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_rmsnorm_wide_d7168",
+  "patterns": [
+    "36956d7a6a1e"
+  ],
+  "graphs": [
+    "full_graph_000.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json"
+  },
+  "mode": "infer"
+}
