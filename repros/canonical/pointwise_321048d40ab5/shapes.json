@@ -1,0 +1,56 @@
+{
+  "points": [
+    {
+      "shape_hash": "3fb78505",
+      "models": {
+        "genai/train/torchtitan_gpt_oss_attention_sink_h64_d64": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "convert_element_type",
+                "mul",
+                "sigmoid",
+                "sub",
+                "unsqueeze",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64],"f32"],
+        [[16384,64],"f32"],
+        [[16384,64,64],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "2ace0ca4",
+      "models": {
+        "genai/train/torchtitan_gpt_oss_attention_sink_h64_d64": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "convert_element_type",
+                "mul",
+                "sigmoid",
+                "sub",
+                "unsqueeze",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64],"f32"],
+        [[4096,64],"f32"],
+        [[4096,64,64],"bf16"]
+      ]
+    }
+  ]
+}

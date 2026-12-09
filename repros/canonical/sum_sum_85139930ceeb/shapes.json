@@ -1,0 +1,80 @@
+{
+  "points": [
+    {
+      "shape_hash": "11aa9e0f",
+      "models": {
+        "genai/train/torchtitan_gpt_oss_attention_sink_h64_d64": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_1",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "neg",
+                "sigmoid",
+                "squeeze",
+                "sub",
+                "sub_1",
+                "sum_1",
+                "sum_2",
+                "unsqueeze",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,64,64],"bf16"],
+        [[16384,64,64],"bf16"],
+        [[64],"f32"],
+        [[16384,64],"f32"],
+        ["S",[64]]
+      ]
+    },
+    {
+      "shape_hash": "e75a8828",
+      "models": {
+        "genai/train/torchtitan_gpt_oss_attention_sink_h64_d64": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_1",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "neg",
+                "sigmoid",
+                "squeeze",
+                "sub",
+                "sub_1",
+                "sum_1",
+                "sum_2",
+                "unsqueeze",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,64,64],"bf16"],
+        [[4096,64,64],"bf16"],
+        [[64],"f32"],
+        [[4096,64],"f32"],
+        ["S",[64]]
+      ]
+    }
+  ]
+}
