@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[2,1024,9216],"bf16",{"n":"primals_1","x":{"storage_nbytes":37748736}}],
+    [[128],"bf16",{"n":"primals_2","x":{"storage_nbytes":256}}],
+    [[128],"bf16",{"n":"primals_3","x":{"storage_nbytes":256}}]
+  ],
+  "outputs": [
+    [[2,1024,24,128],"bf16",{"n":"output_0","x":{"storage_nbytes":12582912}}],
+    [[2,1024,24,128],"bf16",{"n":"output_1","x":{"storage_nbytes":12582912}}],
+    [[2,1024,24,128],"bf16",{"n":"output_2","st":[9437184,9216,128,1],"off":6144,"x":{"storage_nbytes":37748736}}],
+    [[128],"bf16",{"n":"output_3","x":{"storage_nbytes":256}}],
+    [[128],"bf16",{"n":"output_4","x":{"storage_nbytes":256}}],
+    [[2,1024,24,128],"bf16",{"n":"output_5","st":[9437184,9216,128,1],"x":{"storage_nbytes":37748736}}],
+    [[2,1024,24,128],"bf16",{"n":"output_6","st":[9437184,9216,128,1],"off":3072,"x":{"storage_nbytes":37748736}}],
+    [[2,1024,24,1],"f32",{"n":"output_7","x":{"storage_nbytes":196608}}],
+    [[2,1024,24,1],"f32",{"n":"output_8","x":{"storage_nbytes":196608}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_002.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_flux_strided_qk_rms_norm_h24_d128",
+    "graph": "full_graph_002.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 21,
+    "counts": {
+      "fusible_in_partition": 21,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "_operator.getitem": 3,
+        "aten.add.Scalar": 2,
+        "aten.mean.dim": 2,
+        "aten.mul.Tensor": 4,
+        "aten.pow.Tensor_Scalar": 2,
+        "aten.reshape.default": 1,
+        "aten.rsqrt.default": 2,
+        "aten.unbind.int": 1,
+        "prims.convert_element_type.default": 4
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}
