@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[16384,64,512],"bf16",{"n":"primals_1","x":{"storage_nbytes":1073741824}}],
+    [[16384,1,32],"f32",{"n":"primals_2","x":{"storage_nbytes":2097152}}],
+    [[16384,1,32],"f32",{"n":"primals_3","x":{"storage_nbytes":2097152}}]
+  ],
+  "outputs": [
+    [[16384,64,512],"bf16",{"n":"output_0","x":{"storage_nbytes":1073741824}}],
+    [[16384,1,32],"f32",{"n":"output_1","x":{"storage_nbytes":2097152}}],
+    [[16384,1,32],"f32",{"n":"output_2","x":{"storage_nbytes":2097152}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_deepseek_v4_inverse_partial_rope_h64_d512",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 21,
+    "counts": {
+      "fusible_in_partition": 21,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "_operator.getitem": 4,
+        "aten.add.Tensor": 1,
+        "aten.cat.default": 2,
+        "aten.mul.Tensor": 4,
+        "aten.neg.default": 1,
+        "aten.reshape.default": 2,
+        "aten.split_with_sizes.default": 1,
+        "aten.sub.Tensor": 1,
+        "aten.unbind.int": 1,
+        "aten.unsqueeze.default": 2,
+        "prims.convert_element_type.default": 2
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

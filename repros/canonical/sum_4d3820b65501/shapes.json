@@ -1,0 +1,116 @@
+{
+  "points": [
+    {
+      "shape_hash": "14e288d5",
+      "models": {
+        "genai/train/torchtitan_deepseek_v4_q_norm_partial_rope_h64_d512": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_2",
+                "add_3",
+                "add_4",
+                "cat_2",
+                "cat_3",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "div",
+                "expand",
+                "mul_10",
+                "mul_11",
+                "mul_12",
+                "mul_13",
+                "mul_14",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "mul_9",
+                "neg",
+                "pow_2",
+                "pow_3",
+                "select",
+                "select_1",
+                "slice_1",
+                "slice_2",
+                "sum_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,64,512],"bf16"],
+        [[16384,1,32],"f32"],
+        [[16384,1,32],"f32"],
+        [[16384,64,512],"bf16"],
+        [[16384,64,1],"bf16"],
+        ["S",[16384,64,32,2]],
+        ["S",[16384,64,64]],
+        ["S",[16384,64,512]]
+      ]
+    },
+    {
+      "shape_hash": "35b9d08e",
+      "models": {
+        "genai/train/torchtitan_deepseek_v4_q_norm_partial_rope_h64_d512": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_2",
+                "add_3",
+                "add_4",
+                "cat_2",
+                "cat_3",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "div",
+                "expand",
+                "mul_10",
+                "mul_11",
+                "mul_12",
+                "mul_13",
+                "mul_14",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "mul_9",
+                "neg",
+                "pow_2",
+                "pow_3",
+                "select",
+                "select_1",
+                "slice_1",
+                "slice_2",
+                "sum_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,64,512],"bf16"],
+        [[4096,1,32],"f32"],
+        [[4096,1,32],"f32"],
+        [[4096,64,512],"bf16"],
+        [[4096,64,1],"bf16"],
+        ["S",[4096,64,32,2]],
+        ["S",[4096,64,64]],
+        ["S",[4096,64,512]]
+      ]
+    }
+  ]
+}
