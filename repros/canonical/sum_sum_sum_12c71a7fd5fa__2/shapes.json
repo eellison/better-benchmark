@@ -1,0 +1,74 @@
+{
+  "points": [
+    {
+      "shape_hash": "c0fb3996",
+      "models": {
+        "genai/train/torchtitan_kimi_k3_residual_sum_bounded_n7_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "div",
+                "exp",
+                "expand",
+                "fma",
+                "full",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "neg",
+                "slice_1",
+                "slice_2",
+                "slice_scatter",
+                "slice_scatter_1",
+                "squeeze",
+                "sub",
+                "sum_3",
+                "sum_4",
+                "sum_5",
+                "sym_size_int",
+                "unsqueeze",
+                "unsqueeze_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,7168],"bf16"],
+        [[4096,"s0 + 1"],"f32",{"st":["s0 + 1",1]}],
+        [[4096,1],"f32"],
+        [[4096,1],"f32"],
+        [[4096,7168],"bf16"],
+        ["I",7,"s0"],
+        [[4096,"s0",7168],"bf16",{"st":["7168*s0",7168,1]}]
+      ],
+      "bindings": {
+        "s0": 7
+      },
+      "captured_dynamic": true
+    }
+  ],
+  "symbols": {
+    "s0": {
+      "range": [
+        2,
+        8
+      ],
+      "hint": 7
+    }
+  },
+  "guards": [
+    "s0 <= 8"
+  ],
+  "family_identity": "7bf3080700d2"
+}

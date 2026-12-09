@@ -1,0 +1,87 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    ["I",7,"s57",{"n":"primals_1"}],
+    [[16384,"s57",7168],"bf16",{"n":"primals_2","st":["7168*s57",7168,1],"x":{"storage_nbytes":1644167168,"storage_nbytes_expr":"234881024*s57"}}],
+    [[16384,"s57 + 1"],"f32",{"n":"primals_3","st":["s57 + 1",1],"x":{"storage_nbytes":524288,"storage_nbytes_expr":"65536*s57 + 65536"}}],
+    [[16384,7168],"bf16",{"n":"primals_4","x":{"storage_nbytes":234881024}}],
+    [[16384,1],"f32",{"n":"amax","x":{"storage_nbytes":65536}}],
+    [[16384,1],"f32",{"n":"sum_1","x":{"storage_nbytes":65536}}],
+    [[16384,7168],"bf16",{"n":"tangents_1","x":{"storage_nbytes":234881024}}]
+  ],
+  "outputs": [
+    [[16384,"s57",7168],"bf16",{"n":"output_1","st":["7168*s57",7168,1],"x":{"storage_nbytes":1644167168,"storage_nbytes_expr":"234881024*s57"}}],
+    [[16384,"s57 + 1"],"f32",{"n":"output_2","st":["s57 + 1",1],"x":{"storage_nbytes":524288,"storage_nbytes_expr":"65536*s57 + 65536"}}],
+    [[16384,7168],"bf16",{"n":"output_3","x":{"storage_nbytes":234881024}}]
+  ],
+  "tensor_attrs": {},
+  "symbols": {
+    "s57": {
+      "range": [
+        2,
+        8
+      ],
+      "hint": 7
+    },
+    "s69": {
+      "range": [
+        3,
+        9
+      ],
+      "hint": 8
+    }
+  },
+  "guards": [
+    "s57 <= 8",
+    "Ne(s69 - 1, 1)",
+    "Eq(s69 - 1, s57)"
+  ],
+  "captured_dynamic": true,
+  "graph": "full_graph_001.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_kimi_k3_residual_sum_bounded_n7_d7168",
+    "graph": "full_graph_001.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 29,
+    "counts": {
+      "fusible_in_partition": 29,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Tensor": 1,
+        "aten.div.Tensor": 1,
+        "aten.exp.default": 1,
+        "aten.expand.default": 1,
+        "aten.full.default": 1,
+        "aten.mul.Tensor": 5,
+        "aten.neg.default": 1,
+        "aten.slice.Tensor": 2,
+        "aten.slice_scatter.default": 2,
+        "aten.squeeze.dim": 1,
+        "aten.sub.Tensor": 1,
+        "aten.sum.dim_IntList": 3,
+        "aten.sym_size.int": 1,
+        "aten.unsqueeze.default": 2,
+        "prims.convert_element_type.default": 5,
+        "prims.fma.default": 1
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok",
+  "roundtrip_spelling_notes": [
+    "missing 12c71a7fd5fa (ops ['aten.add.Tensor', 'aten.div.Tensor', 'aten.exp.default', 'aten.expand.default', 'aten.full.default', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.neg.default', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice_scatter.default', 'aten.slice_scatter.default', 'aten.squeeze.dim', 'aten.sub.Tensor', 'aten.sum.dim_IntList', 'aten.sum.dim_IntList', 'aten.sum.dim_IntList', 'aten.sym_size.int', 'aten.unsqueeze.default', 'aten.unsqueeze.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.fma.default'] match a partition on the other side under a different view-op spelling)",
+    "extra faaafd7fbd00 (ops ['aten.add.Tensor', 'aten.div.Tensor', 'aten.exp.default', 'aten.expand.default', 'aten.full.default', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.neg.default', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice_scatter.default', 'aten.slice_scatter.default', 'aten.squeeze.dim', 'aten.sub.Tensor', 'aten.sum.dim_IntList', 'aten.sum.dim_IntList', 'aten.sum.dim_IntList', 'aten.unsqueeze.default', 'aten.unsqueeze.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.fma.default'] match a partition on the other side under a different view-op spelling)"
+  ]
+}
