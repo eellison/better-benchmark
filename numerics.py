@@ -95,7 +95,9 @@ def _flash_math_applies(func: Any, args: Any, kwargs: dict[str, Any]) -> bool:
     return not bound.get("dropout_p", 0.0) and causal_ok
 
 
-def float64_casts_mode(target: torch.dtype = torch.float64, keep_float8: bool = False) -> TorchDispatchMode:
+def float64_casts_mode(
+    target: torch.dtype = torch.float64, keep_float8: bool = False, islanded: set[str] | None = None,
+) -> TorchDispatchMode:
     """Dispatch mode that turns float dtypes requested inside the graph into float64 (or ``target``: float32 for a
     reference when the float64 one does not fit in memory).
 
@@ -108,7 +110,8 @@ def float64_casts_mode(target: torch.dtype = torch.float64, keep_float8: bool = 
     definition; custom ops without a float64 kernel that do not write their
     arguments run on float32 copies. A bitcast (``view(dtype)``) of a float
     tensor fails the reference run. With ``keep_float8``, a cast to float8 keeps its quantization: the value goes
-    through float8 and comes back as ``target``, so the reference does not skip the graph's own rounding.
+    through float8 and comes back as ``target``, so the reference does not skip the graph's own rounding. Ops run in
+    float32 for lack of a kernel at ``target`` are added (by name) to ``islanded``: the reference rounds there.
     """
     bitcast = torch.ops.aten.view.dtype
     convert = torch.ops.prims.convert_element_type.default
@@ -148,6 +151,8 @@ def float64_casts_mode(target: torch.dtype = torch.float64, keep_float8: bool = 
             except (NotImplementedError, RuntimeError):
                 # custom ops without float64 kernels (fbgemm jagged ops): float32 in, float64 out. Not for ops that
                 # write their arguments, whose writes would land in the float32 copies.
+                if islanded is not None:
+                    islanded.add(str(func))
                 return _widen(func(*_narrow(args), **_narrow(kwargs)))
 
     return Float64Casts()
