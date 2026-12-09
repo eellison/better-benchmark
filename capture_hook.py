@@ -93,6 +93,13 @@ TRANSPARENT_OPS = {
     torch.ops.aten.transpose.int,
     torch.ops.aten.select.int,
     torch.ops.aten.as_strided.default,
+    torch.ops.aten.split.Tensor,
+    torch.ops.aten.split_with_sizes.default,
+    # A bitcast view. Inductor adds it to its fallback set the first time it lowers a
+    # differing-bitwidth bitcast, so is_fusible_node alone would split later graphs.
+    torch.ops.aten.view.dtype,
+    # make_fx adds one after each aten.view.dtype on every retrace.
+    torch.ops.aten.alias.default,
 }
 
 # Reads of a tensor's symbolic size/stride/offset. They exist only in a
@@ -994,7 +1001,6 @@ _HASH_OP_SPELLING_ALIASES = {
 }
 
 # Ops elided at hash time (op name -> arg index whose value flows through).
-# CURRENTLY EMPTY, deliberately:
 #
 #   WHY no clone/detach elision: empirically, make_fx fake-mode retracing
 #   (the exact path model_graph_accounting.trace_full_graph uses) PRESERVES
@@ -1005,7 +1011,10 @@ _HASH_OP_SPELLING_ALIASES = {
 #   clone vs retrace-hash with clone) instead of closing one. If a provably
 #   elided pattern is found later (the Milestone-2 fixed-point test reports
 #   residual divergences), add it here with the same level of evidence.
-_HASH_ELIDED_OPS: dict[str, int] = {}
+_HASH_ELIDED_OPS: dict[str, int] = {
+    # make_fx adds one aten.alias after each aten.view.dtype on every retrace.
+    "aten.alias.default": 0,
+}
 
 
 def canonicalize_for_hash(gm):
@@ -1013,7 +1022,7 @@ def canonicalize_for_hash(gm):
 
     Returns (nodes, resolve, op_name):
       * nodes: node list to encode, in original order, with hash-elided ops
-        removed (none today; see _HASH_ELIDED_OPS).
+        removed (see _HASH_ELIDED_OPS).
       * resolve(node): maps a node through any elided ops to the node the
         signature should reference instead.
       * op_name(node): canonical op spelling for the signature
