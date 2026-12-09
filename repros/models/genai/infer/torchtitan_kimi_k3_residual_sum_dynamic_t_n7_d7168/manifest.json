@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_kimi_k3_residual_sum_dynamic_t_n7_d7168",
+  "patterns": [
+    "a24e4acea2b2"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json"
+  },
+  "mode": "infer"
+}

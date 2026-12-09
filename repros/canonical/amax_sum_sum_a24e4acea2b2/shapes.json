@@ -1,0 +1,131 @@
+{
+  "points": [
+    {
+      "shape_hash": "a08bbd56",
+      "models": {
+        "genai/infer/torchtitan_kimi_k3_residual_sum_dynamic_t_n7_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "amax",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "div",
+                "exp",
+                "mul_2",
+                "mul_3",
+                "slice_2",
+                "slice_4",
+                "sub",
+                "sum_1",
+                "sum_2",
+                "unsqueeze"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [["s0",8],"f32"],
+        [["s0",7,7168],"bf16"],
+        [["s0",7168],"bf16"]
+      ],
+      "bindings": {
+        "s0": 16384
+      },
+      "captured_dynamic": true
+    },
+    {
+      "shape_hash": "4c19ed31",
+      "models": {
+        "genai/infer/torchtitan_kimi_k3_residual_sum_dynamic_t_n7_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "amax",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "div",
+                "exp",
+                "mul_2",
+                "mul_3",
+                "slice_2",
+                "slice_4",
+                "sub",
+                "sum_1",
+                "sum_2",
+                "unsqueeze"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [["s0",8],"f32"],
+        [["s0",7,7168],"bf16"],
+        [["s0",7168],"bf16"]
+      ],
+      "bindings": {
+        "s0": 2048
+      },
+      "captured_dynamic": true
+    },
+    {
+      "shape_hash": "51424bf0",
+      "models": {
+        "genai/infer/torchtitan_kimi_k3_residual_sum_dynamic_t_n7_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "amax",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "div",
+                "exp",
+                "mul_2",
+                "mul_3",
+                "slice_2",
+                "slice_4",
+                "sub",
+                "sum_1",
+                "sum_2",
+                "unsqueeze"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [["s0",8],"f32"],
+        [["s0",7,7168],"bf16"],
+        [["s0",7168],"bf16"]
+      ],
+      "bindings": {
+        "s0": 64
+      },
+      "captured_dynamic": true
+    }
+  ],
+  "symbols": {
+    "s0": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 16384
+    }
+  },
+  "family_identity": "4bac985fbb51"
+}
