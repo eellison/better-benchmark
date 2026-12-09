@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_moe_combine_bwd_evict_k6_d7168",
+  "patterns": [
+    "362e4dc37e4e"
+  ],
+  "graphs": [
+    "full_graph_000.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json"
+  },
+  "mode": "infer"
+}

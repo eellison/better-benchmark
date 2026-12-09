@@ -1,0 +1,85 @@
+{
+  "points": [
+    {
+      "shape_hash": "003a65f5",
+      "models": {
+        "genai/infer/torchtitan_moe_combine_bwd_evict_k8_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_1",
+                "index",
+                "mul",
+                "mul_1",
+                "sum_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,4096],"bf16"],
+        [[32768],"i64",{"gen":["index",0,4096]}],
+        [[32768,4096],"bf16"],
+        [[32768,1],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "55143d5d",
+      "models": {
+        "genai/infer/torchtitan_moe_combine_bwd_evict_k8_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_1",
+                "index",
+                "mul",
+                "mul_1",
+                "sum_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2048,4096],"bf16"],
+        [[16384],"i64",{"gen":["index",0,2048]}],
+        [[16384,4096],"bf16"],
+        [[16384,1],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "5362f698",
+      "models": {
+        "genai/infer/torchtitan_moe_combine_bwd_evict_k6_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_1",
+                "index",
+                "mul",
+                "mul_1",
+                "sum_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,7168],"bf16"],
+        [[24576],"i64",{"gen":["index",0,4096]}],
+        [[24576,7168],"bf16"],
+        [[24576,1],"bf16"]
+      ]
+    }
+  ]
+}
