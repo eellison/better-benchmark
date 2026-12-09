@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[2,2048,7168],"bf16",{"n":"primals_1","x":{"storage_nbytes":58720256}}]
+  ],
+  "outputs": [
+    [[512,8,7168],"bf16",{"n":"output_0","x":{"storage_nbytes":58720256}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_deepseek_v3_mxfp8_block_permute_b2_d7168",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 258,
+    "counts": {
+      "fusible_in_partition": 0,
+      "fusible_unpartitioned": 257,
+      "non_fusible": 1
+    },
+    "ops": {
+      "fusible_in_partition": {},
+      "fusible_unpartitioned": {
+        "_operator.getitem": 256,
+        "aten.split.Tensor": 1
+      },
+      "non_fusible": {
+        "aten.cat.default": 1
+      }
+    }
+  },
+  "roundtrip": "ok"
+}

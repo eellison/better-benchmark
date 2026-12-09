@@ -1,0 +1,32 @@
+{
+  "points": [
+    {
+      "shape_hash": "3b22afef",
+      "models": {
+        "genai/train/torchtitan_deepseek_v3_mxfp8_silu_block_permute_b2_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "sigmoid",
+                "sub"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2,2048,7168],"bf16"],
+        [[2,2048,7168],"bf16"]
+      ]
+    }
+  ]
+}
