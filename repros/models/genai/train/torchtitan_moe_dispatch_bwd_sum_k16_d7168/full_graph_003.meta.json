@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[65536],"i64",{"n":"view","gen":["index",0,65536],"x":{"storage_nbytes":524288,"constraint_source":"graph_inference","observed":{"min":0,"max":65535,"n_unique":65536,"numel":65536,"sorted":false,"n_runs":65536},"maybe_permutation":true}}],
+    [[4096,7168],"bf16",{"n":"tangents_1","x":{"storage_nbytes":58720256}}]
+  ],
+  "outputs": [
+    [[65536,7168],"bf16",{"n":"output_1","x":{"storage_nbytes":939524096}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_003.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_moe_dispatch_bwd_sum_k16_d7168",
+    "graph": "full_graph_003.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 7,
+    "counts": {
+      "fusible_in_partition": 7,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.expand.default": 1,
+        "aten.full.default": 1,
+        "aten.index_put.default": 1,
+        "aten.reshape.default": 1,
+        "aten.unsqueeze.default": 1,
+        "prims.convert_element_type.default": 2
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}
