@@ -1,0 +1,92 @@
+{
+  "points": [
+    {
+      "shape_hash": "1f8c45d2",
+      "models": {
+        "genai/train/torchtitan_deepseek_v4_hc_post_m4_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "expand",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "squeeze",
+                "squeeze_1",
+                "squeeze_2",
+                "squeeze_3",
+                "sum_2",
+                "sum_3",
+                "sum_4",
+                "sum_5",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,4,4096],"bf16"],
+        [[16384,4,4],"f32"],
+        [[16384,4,4096],"bf16"],
+        [[16384,4],"f32"],
+        [[16384,4096],"bf16"],
+        ["S",[16384,4,4,4096]]
+      ]
+    },
+    {
+      "shape_hash": "5b995a1c",
+      "models": {
+        "genai/train/torchtitan_deepseek_v4_hc_post_m4_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "expand",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "squeeze",
+                "squeeze_1",
+                "squeeze_2",
+                "squeeze_3",
+                "sum_2",
+                "sum_3",
+                "sum_4",
+                "sum_5",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,4,4096],"bf16"],
+        [[4096,4,4],"f32"],
+        [[4096,4,4096],"bf16"],
+        [[4096,4],"f32"],
+        [[4096,4096],"bf16"],
+        ["S",[4096,4,4,4096]]
+      ]
+    }
+  ]
+}

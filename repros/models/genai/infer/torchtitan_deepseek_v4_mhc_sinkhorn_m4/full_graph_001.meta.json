@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[2048,24],"f32",{"n":"arg0_1","x":{"storage_nbytes":196608}}],
+    [[3],"f32",{"n":"arg1_1","x":{"storage_nbytes":12}}],
+    [[24],"f32",{"n":"arg2_1","x":{"storage_nbytes":96}}]
+  ],
+  "outputs": [
+    [[2048,4],"f32",{"n":"output_0","x":{"storage_nbytes":32768}}],
+    [[2048,4],"f32",{"n":"output_1","x":{"storage_nbytes":32768}}],
+    [[2048,4,4],"f32",{"n":"output_2","x":{"storage_nbytes":131072}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_001.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_deepseek_v4_mhc_sinkhorn_m4",
+    "graph": "full_graph_001.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 145,
+    "counts": {
+      "fusible_in_partition": 145,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "_operator.getitem": 3,
+        "aten.add.Tensor": 44,
+        "aten.amax.default": 1,
+        "aten.div.Tensor": 40,
+        "aten.exp.default": 1,
+        "aten.mul.Tensor": 4,
+        "aten.reshape.default": 2,
+        "aten.select.int": 3,
+        "aten.sigmoid.default": 2,
+        "aten.slice.Tensor": 3,
+        "aten.split_with_sizes.default": 1,
+        "aten.sub.Tensor": 1,
+        "aten.sum.dim_IntList": 40
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

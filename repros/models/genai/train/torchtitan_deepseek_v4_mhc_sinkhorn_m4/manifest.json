@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_deepseek_v4_mhc_sinkhorn_m4",
+  "patterns": [
+    "5089f6099e1d",
+    "6b6ac314e9a3"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py",
+    "full_graph_003.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json",
+    "full_graph_003.py": "full_graph_003.meta.json"
+  },
+  "mode": "train"
+}

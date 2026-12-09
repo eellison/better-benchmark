@@ -1,0 +1,38 @@
+{
+  "pattern_hash": "f73bc692f6e7",
+  "kind": "reduction",
+  "reduction_types": [
+    "sum",
+    "sum",
+    "sum",
+    "sum"
+  ],
+  "n_ops": 21,
+  "origin_ops": [
+    "aten.expand.default",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.squeeze.dim",
+    "aten.squeeze.dim",
+    "aten.squeeze.dim",
+    "aten.squeeze.dim",
+    "aten.sum.dim_IntList",
+    "aten.sum.dim_IntList",
+    "aten.sum.dim_IntList",
+    "aten.sum.dim_IntList",
+    "aten.unsqueeze.default",
+    "aten.unsqueeze.default",
+    "aten.unsqueeze.default",
+    "aten.unsqueeze.default",
+    "aten.unsqueeze.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default"
+  ],
+  "n_models": 1,
+  "models": [
+    "genai/train/torchtitan_deepseek_v4_hc_post_m4_d4096"
+  ]
+}
