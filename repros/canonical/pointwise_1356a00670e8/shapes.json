@@ -1,0 +1,184 @@
+{
+  "points": [
+    {
+      "shape_hash": "ba636e09",
+      "models": {
+        "genai/infer/torchtitan_qwen3_cos_sin_rope_h32_kv4_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "getitem_4",
+                "getitem_5",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "neg",
+                "neg_1",
+                "split",
+                "split_1",
+                "split_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[65536,1,256],"f32"],
+        [[65536,32,128],"bf16"],
+        [[65536,4,128],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "3e55c44c",
+      "models": {
+        "genai/infer/torchtitan_qwen3_cos_sin_rope_h32_kv4_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "getitem_4",
+                "getitem_5",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "neg",
+                "neg_1",
+                "split",
+                "split_1",
+                "split_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,1,256],"f32"],
+        [[16384,32,128],"bf16"],
+        [[16384,4,128],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "73ffb160",
+      "models": {
+        "genai/infer/torchtitan_qwen3_cos_sin_rope_h32_kv4_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "getitem_4",
+                "getitem_5",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "neg",
+                "neg_1",
+                "split",
+                "split_1",
+                "split_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2048,1,256],"f32"],
+        [[2048,32,128],"bf16"],
+        [[2048,4,128],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "ff9ac4a6",
+      "models": {
+        "genai/infer/torchtitan_qwen3_cos_sin_rope_h32_kv4_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "getitem_4",
+                "getitem_5",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "neg",
+                "neg_1",
+                "split",
+                "split_1",
+                "split_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64,1,256],"f32"],
+        [[64,32,128],"bf16"],
+        [[64,4,128],"bf16"]
+      ]
+    }
+  ]
+}

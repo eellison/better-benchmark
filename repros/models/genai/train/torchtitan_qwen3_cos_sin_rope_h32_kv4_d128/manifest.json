@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_qwen3_cos_sin_rope_h32_kv4_d128",
+  "patterns": [
+    "387d8ee4e561",
+    "84601a474eb8"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py",
+    "full_graph_003.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json",
+    "full_graph_003.py": "full_graph_003.meta.json"
+  },
+  "mode": "train"
+}

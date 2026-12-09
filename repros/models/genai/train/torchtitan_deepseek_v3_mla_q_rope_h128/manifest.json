@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_deepseek_v3_mla_q_rope_h128",
+  "patterns": [
+    "419b135f0a5f",
+    "67492a94f626",
+    "85c611796b59",
+    "91a82bd24ae1"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py",
+    "full_graph_003.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json",
+    "full_graph_003.py": "full_graph_003.meta.json"
+  },
+  "mode": "train"
+}

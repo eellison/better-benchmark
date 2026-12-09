@@ -1,0 +1,206 @@
+{
+  "points": [
+    {
+      "shape_hash": "1dee33fe",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "split_with_sizes",
+                "sub",
+                "unbind",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        },
+        "genai/train/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "split_with_sizes",
+                "sub",
+                "unbind",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,128,192],"bf16"],
+        [[16384,1,32],"f32"],
+        [[16384,1,32],"f32"],
+        ["S",[128,64]],
+        ["S",[16384,128,32,2]],
+        ["S",[16384,128,64]]
+      ]
+    },
+    {
+      "shape_hash": "c405708f",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "split_with_sizes",
+                "sub",
+                "unbind",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2048,128,192],"bf16"],
+        [[2048,1,32],"f32"],
+        [[2048,1,32],"f32"],
+        ["S",[128,64]],
+        ["S",[2048,128,32,2]],
+        ["S",[2048,128,64]]
+      ]
+    },
+    {
+      "shape_hash": "f259db6e",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "split_with_sizes",
+                "sub",
+                "unbind",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64,128,192],"bf16"],
+        [[64,1,32],"f32"],
+        [[64,1,32],"f32"],
+        ["S",[128,64]],
+        ["S",[64,128,32,2]],
+        ["S",[64,128,64]]
+      ]
+    },
+    {
+      "shape_hash": "e6e6fe3d",
+      "models": {
+        "genai/train/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "split_with_sizes",
+                "sub",
+                "unbind",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,128,192],"bf16"],
+        [[4096,1,32],"f32"],
+        [[4096,1,32],"f32"],
+        ["S",[128,64]],
+        ["S",[4096,128,32,2]],
+        ["S",[4096,128,64]]
+      ]
+    }
+  ]
+}
