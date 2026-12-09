@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_adamw_foreach_llama3_8b_layer_bf16_fp32",
+  "patterns": [
+    "f0525b9c7155"
+  ],
+  "graphs": [
+    "full_graph_000.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json"
+  },
+  "mode": "infer"
+}
