@@ -1,0 +1,100 @@
+{
+  "points": [
+    {
+      "shape_hash": "7787c0ec",
+      "models": {
+        "genai/train/torchtitan_logprobs_and_entropy_v151936": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_1",
+                "add_2",
+                "convert_element_type",
+                "convert_element_type_1",
+                "exp_1",
+                "expand",
+                "expand_1",
+                "expand_2",
+                "full_default",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "neg_1",
+                "scatter_add",
+                "sub",
+                "sub_1",
+                "sub_2",
+                "sum_5",
+                "unsqueeze_1",
+                "unsqueeze_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[],"f32"],
+        [[16384,151936],"bf16"],
+        [[16384,1],"f32"],
+        [[16384,1],"f32"],
+        [[16384,1],"i64",{"gen":["index",0,151936]}],
+        ["S",[16384]],
+        ["S",[16384]],
+        ["S",[16384,151936]],
+        ["S",[16384,151936]]
+      ]
+    },
+    {
+      "shape_hash": "29d79fb1",
+      "models": {
+        "genai/train/torchtitan_logprobs_and_entropy_v151936": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_1",
+                "add_2",
+                "convert_element_type",
+                "convert_element_type_1",
+                "exp_1",
+                "expand",
+                "expand_1",
+                "expand_2",
+                "full_default",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "neg_1",
+                "scatter_add",
+                "sub",
+                "sub_1",
+                "sub_2",
+                "sum_5",
+                "unsqueeze_1",
+                "unsqueeze_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[],"f32"],
+        [[4096,151936],"bf16"],
+        [[4096,1],"f32"],
+        [[4096,1],"f32"],
+        [[4096,1],"i64",{"gen":["index",0,151936]}],
+        ["S",[4096]],
+        ["S",[4096]],
+        ["S",[4096,151936]],
+        ["S",[4096,151936]]
+      ]
+    }
+  ]
+}
