@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_dist_muon_newton_schulz_b128_m512_n2048",
+  "patterns": [
+    "a4450c626ba6"
+  ],
+  "graphs": [
+    "full_graph_000.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json"
+  },
+  "mode": "infer"
+}
