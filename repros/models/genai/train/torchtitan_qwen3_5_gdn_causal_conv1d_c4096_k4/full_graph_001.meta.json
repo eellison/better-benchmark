@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[4096,1,4],"bf16",{"n":"primals_2","x":{"storage_nbytes":32768}}],
+    [[1,4096,8195],"bf16",{"n":"constant_pad_nd","x":{"storage_nbytes":67133440}}],
+    [[1,4096,8192],"bf16",{"n":"tangents_1","x":{"storage_nbytes":67108864}}]
+  ],
+  "outputs": [
+    [[1,4096,8192],"bf16",{"n":"output_0","x":{"storage_nbytes":67108864}}],
+    [[4096,1,4],"bf16",{"n":"output_1","x":{"storage_nbytes":32768}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_001.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_qwen3_5_gdn_causal_conv1d_c4096_k4",
+    "graph": "full_graph_001.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 4,
+    "counts": {
+      "fusible_in_partition": 1,
+      "fusible_unpartitioned": 2,
+      "non_fusible": 1
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.constant_pad_nd.default": 1
+      },
+      "fusible_unpartitioned": {
+        "_operator.getitem": 2
+      },
+      "non_fusible": {
+        "aten.convolution_backward.default": 1
+      }
+    }
+  },
+  "roundtrip": "ok"
+}
