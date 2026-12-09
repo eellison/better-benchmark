@@ -1,0 +1,164 @@
+{
+  "points": [
+    {
+      "shape_hash": "48f91b5d",
+      "models": {
+        "genai/train/torchtitan_moe_gather_combine_k8_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "expand",
+                "full_default",
+                "index",
+                "index_put",
+                "mul_1",
+                "mul_2",
+                "squeeze",
+                "sum_2",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view_1",
+                "view_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,4096],"bf16"],
+        [[131072,4096],"bf16"],
+        [[131072],"i64",{"gen":["perm",131072]}],
+        [[16384,8],"f32"],
+        ["S",[16384,8,4096]],
+        ["S",[16384,8,4096]],
+        ["S",[131072,4096]],
+        ["S",[131072,4096]]
+      ]
+    },
+    {
+      "shape_hash": "7e8140e7",
+      "models": {
+        "genai/train/torchtitan_moe_gather_combine_k8_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "expand",
+                "full_default",
+                "index",
+                "index_put",
+                "mul_1",
+                "mul_2",
+                "squeeze",
+                "sum_2",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view_1",
+                "view_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,4096],"bf16"],
+        [[32768,4096],"bf16"],
+        [[32768],"i64",{"gen":["perm",32768]}],
+        [[4096,8],"f32"],
+        ["S",[4096,8,4096]],
+        ["S",[4096,8,4096]],
+        ["S",[32768,4096]],
+        ["S",[32768,4096]]
+      ]
+    },
+    {
+      "shape_hash": "ef65a581",
+      "models": {
+        "genai/train/torchtitan_moe_gather_combine_k16_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "expand",
+                "full_default",
+                "index",
+                "index_put",
+                "mul_1",
+                "mul_2",
+                "squeeze",
+                "sum_2",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view_1",
+                "view_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,7168],"bf16"],
+        [[262144,7168],"bf16"],
+        [[262144],"i64",{"gen":["perm",262144]}],
+        [[16384,16],"f32"],
+        ["S",[16384,16,7168]],
+        ["S",[16384,16,7168]],
+        ["S",[262144,7168]],
+        ["S",[262144,7168]]
+      ]
+    },
+    {
+      "shape_hash": "975c53bb",
+      "models": {
+        "genai/train/torchtitan_moe_gather_combine_k16_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "expand",
+                "full_default",
+                "index",
+                "index_put",
+                "mul_1",
+                "mul_2",
+                "squeeze",
+                "sum_2",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view_1",
+                "view_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,7168],"bf16"],
+        [[65536,7168],"bf16"],
+        [[65536],"i64",{"gen":["perm",65536]}],
+        [[4096,16],"f32"],
+        ["S",[4096,16,7168]],
+        ["S",[4096,16,7168]],
+        ["S",[65536,7168]],
+        ["S",[65536,7168]]
+      ]
+    }
+  ]
+}
