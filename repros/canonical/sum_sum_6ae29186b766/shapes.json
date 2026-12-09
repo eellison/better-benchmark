@@ -1,0 +1,98 @@
+{
+  "points": [
+    {
+      "shape_hash": "1b6bafed",
+      "models": {
+        "genai/train/torchtitan_flash_next_grouped_offset_rms_norm_s4_d2560": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "div",
+                "mul",
+                "mul_2",
+                "mul_3",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2",
+                "view",
+                "view_1",
+                "view_2",
+                "view_3",
+                "view_4"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,10240],"bf16"],
+        [[16384,10240],"bf16"],
+        [[16384,4,1],"f32"],
+        [[10240],"bf16"],
+        ["S",[16384,4,2560]],
+        ["S",[16384,10240]],
+        ["S",[10240]],
+        ["S",[16384,4,2560]],
+        ["S",[16384,10240]]
+      ]
+    },
+    {
+      "shape_hash": "6794011d",
+      "models": {
+        "genai/train/torchtitan_flash_next_grouped_offset_rms_norm_s4_d2560": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "div",
+                "mul",
+                "mul_2",
+                "mul_3",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2",
+                "view",
+                "view_1",
+                "view_2",
+                "view_3",
+                "view_4"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,10240],"bf16"],
+        [[4096,10240],"bf16"],
+        [[4096,4,1],"f32"],
+        [[10240],"bf16"],
+        ["S",[4096,4,2560]],
+        ["S",[4096,10240]],
+        ["S",[10240]],
+        ["S",[4096,4,2560]],
+        ["S",[4096,10240]]
+      ]
+    }
+  ]
+}
