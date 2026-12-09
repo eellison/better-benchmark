@@ -1,0 +1,100 @@
+{
+  "points": [
+    {
+      "shape_hash": "207ba4c3",
+      "models": {
+        "genai/train/torchtitan_cross_entropy_v129280": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "div_1",
+                "eq_tensor",
+                "exp_1",
+                "expand_default",
+                "full_default_2",
+                "full_default_4",
+                "iota_default",
+                "mul",
+                "mul_1",
+                "ne_3",
+                "scalar_tensor_default",
+                "scalar_tensor_default_1",
+                "sub",
+                "sub_1",
+                "sub_2",
+                "sum_4",
+                "unsqueeze_1",
+                "view_default",
+                "where_2",
+                "where_3",
+                "where_self"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[],"f32"],
+        [[],"f32"],
+        [[16384],"i64",{"gen":["index",0,129270]}],
+        [[16384,129280],"bf16"],
+        [[16384,1],"f32"],
+        [[16384,1],"f32"],
+        ["S",[1,129280]],
+        ["S",[16384,129280]]
+      ]
+    },
+    {
+      "shape_hash": "18ab1a96",
+      "models": {
+        "genai/train/torchtitan_cross_entropy_v129280": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "div_1",
+                "eq_tensor",
+                "exp_1",
+                "expand_default",
+                "full_default_2",
+                "full_default_4",
+                "iota_default",
+                "mul",
+                "mul_1",
+                "ne_3",
+                "scalar_tensor_default",
+                "scalar_tensor_default_1",
+                "sub",
+                "sub_1",
+                "sub_2",
+                "sum_4",
+                "unsqueeze_1",
+                "view_default",
+                "where_2",
+                "where_3",
+                "where_self"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[],"f32"],
+        [[],"f32"],
+        [[4096],"i64",{"gen":["index",0,129227]}],
+        [[4096,129280],"bf16"],
+        [[4096,1],"f32"],
+        [[4096,1],"f32"],
+        ["S",[1,129280]],
+        ["S",[4096,129280]]
+      ]
+    }
+  ]
+}
