@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_muse_spark_qk_norm_pair_rope_h128_kv16_d64",
+  "patterns": [
+    "012162bf1c52"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json"
+  },
+  "mode": "infer"
+}
