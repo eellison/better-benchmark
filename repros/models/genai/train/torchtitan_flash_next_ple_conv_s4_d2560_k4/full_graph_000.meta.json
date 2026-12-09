@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[16384,10240],"bf16",{"n":"primals_1","x":{"storage_nbytes":335544320}}],
+    [[10240,1,4],"bf16",{"n":"primals_2","x":{"storage_nbytes":81920}}],
+    [[16384,10240],"bf16",{"n":"primals_3","x":{"storage_nbytes":335544320}}],
+    [[16384],"i64",{"n":"primals_4","gen":["runs",0,15361,16,16,1],"x":{"storage_nbytes":131072,"constraint_source":"observed","observed":{"min":0,"max":15360,"n_unique":16,"numel":16384,"sorted":true,"n_runs":16}}}]
+  ],
+  "outputs": [
+    [[16384,10240],"bf16",{"n":"output_0","x":{"storage_nbytes":335544320}}],
+    [[10240,1,4],"bf16",{"n":"output_1","x":{"storage_nbytes":81920}}],
+    [[16384,10240],"bf16",{"n":"output_2","x":{"storage_nbytes":335544320}}],
+    [[16384],"i64",{"n":"output_3","gen":["index",0,16384],"x":{"storage_nbytes":131072,"constraint_source":"dtype_shape_default"}}],
+    [[16384,1],"b8",{"n":"output_4","gen":["randint",0,2],"x":{"storage_nbytes":16384}}],
+    [[16384],"i64",{"n":"output_5","gen":["index",0,16384],"x":{"storage_nbytes":131072,"constraint_source":"dtype_shape_default"}}],
+    [[16384,1],"b8",{"n":"output_6","gen":["randint",0,2],"x":{"storage_nbytes":16384}}],
+    [[16384],"i64",{"n":"output_7","gen":["index",0,16384],"x":{"storage_nbytes":131072,"constraint_source":"dtype_shape_default"}}],
+    [[16384,1],"b8",{"n":"output_8","gen":["randint",0,2],"x":{"storage_nbytes":16384}}],
+    [[16384],"i64",{"n":"output_9","gen":["index",0,16384],"x":{"storage_nbytes":131072,"constraint_source":"dtype_shape_default"}}],
+    [[16384,1],"b8",{"n":"output_10","gen":["randint",0,2],"x":{"storage_nbytes":16384}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_flash_next_ple_conv_s4_d2560_k4",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 52,
+    "counts": {
+      "fusible_in_partition": 52,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Tensor": 5,
+        "aten.clamp_min.default": 4,
+        "aten.div.Tensor": 1,
+        "aten.exp.default": 1,
+        "aten.ge.Tensor": 4,
+        "aten.index.Tensor": 4,
+        "aten.mul.Tensor": 8,
+        "aten.neg.default": 1,
+        "aten.select.int": 5,
+        "aten.sub.Tensor": 3,
+        "aten.unsqueeze.default": 4,
+        "prims.convert_element_type.default": 11,
+        "prims.iota.default": 1
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[2048,10240],"bf16",{"n":"arg0_1","x":{"storage_nbytes":41943040}}],
+    [[10240],"bf16",{"n":"arg1_1","x":{"storage_nbytes":20480}}],
+    [[2048,10240],"bf16",{"n":"arg2_1","x":{"storage_nbytes":41943040}}],
+    [[10240],"bf16",{"n":"arg3_1","x":{"storage_nbytes":20480}}],
+    [[2048,2560],"bf16",{"n":"arg4_1","x":{"storage_nbytes":10485760}}],
+    [[10240],"bf16",{"n":"arg5_1","x":{"storage_nbytes":20480}}]
+  ],
+  "outputs": [
+    [[2048,10240],"bf16",{"n":"output_0","x":{"storage_nbytes":41943040}}],
+    [[2048,10240],"bf16",{"n":"output_1","x":{"storage_nbytes":41943040}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_001.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_flash_next_ple_gate_s4_d2560",
+    "graph": "full_graph_001.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 51,
+    "counts": {
+      "fusible_in_partition": 51,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.abs.default": 1,
+        "aten.add.Scalar": 3,
+        "aten.add.Tensor": 3,
+        "aten.clamp_min.default": 1,
+        "aten.mean.dim": 3,
+        "aten.mul.Tensor": 10,
+        "aten.pow.Tensor_Scalar": 3,
+        "aten.reshape.default": 9,
+        "aten.rsqrt.default": 3,
+        "aten.sigmoid.default": 1,
+        "aten.sign.default": 1,
+        "aten.sqrt.default": 1,
+        "aten.sum.dim_IntList": 1,
+        "aten.unsqueeze.default": 2,
+        "prims.convert_element_type.default": 9
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

@@ -1,0 +1,170 @@
+{
+  "points": [
+    {
+      "shape_hash": "fb4d2689",
+      "models": {
+        "genai/train/torchtitan_flash_next_ple_gate_s4_d2560": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "abs_1",
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "add_4",
+                "add_5",
+                "clamp_min",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "mean",
+                "mean_1",
+                "mean_2",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "mul_9",
+                "pow_1",
+                "pow_2",
+                "pow_3",
+                "rsqrt",
+                "rsqrt_1",
+                "rsqrt_2",
+                "sigmoid",
+                "sign",
+                "sqrt",
+                "sum_1",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1",
+                "view_2",
+                "view_3",
+                "view_4",
+                "view_5",
+                "view_6",
+                "view_7",
+                "view_8"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,10240],"bf16"],
+        [[10240],"bf16"],
+        [[16384,10240],"bf16"],
+        [[10240],"bf16"],
+        [[16384,2560],"bf16"],
+        [[10240],"bf16"],
+        ["S",[16384,4,2560]],
+        ["S",[16384,10240]],
+        ["S",[16384,4,2560]],
+        ["S",[16384,4,2560]],
+        ["S",[16384,10240]],
+        ["S",[16384,4,2560]],
+        ["S",[16384,10240]],
+        ["S",[16384,4,2560]],
+        ["S",[16384,10240]]
+      ]
+    },
+    {
+      "shape_hash": "dc7b04bf",
+      "models": {
+        "genai/train/torchtitan_flash_next_ple_gate_s4_d2560": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "abs_1",
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "add_4",
+                "add_5",
+                "clamp_min",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "mean",
+                "mean_1",
+                "mean_2",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "mul_9",
+                "pow_1",
+                "pow_2",
+                "pow_3",
+                "rsqrt",
+                "rsqrt_1",
+                "rsqrt_2",
+                "sigmoid",
+                "sign",
+                "sqrt",
+                "sum_1",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1",
+                "view_2",
+                "view_3",
+                "view_4",
+                "view_5",
+                "view_6",
+                "view_7",
+                "view_8"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,10240],"bf16"],
+        [[10240],"bf16"],
+        [[4096,10240],"bf16"],
+        [[10240],"bf16"],
+        [[4096,2560],"bf16"],
+        [[10240],"bf16"],
+        ["S",[4096,4,2560]],
+        ["S",[4096,10240]],
+        ["S",[4096,4,2560]],
+        ["S",[4096,4,2560]],
+        ["S",[4096,10240]],
+        ["S",[4096,4,2560]],
+        ["S",[4096,10240]],
+        ["S",[4096,4,2560]],
+        ["S",[4096,10240]]
+      ]
+    }
+  ]
+}

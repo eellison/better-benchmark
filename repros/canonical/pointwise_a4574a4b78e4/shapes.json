@@ -1,0 +1,80 @@
+{
+  "points": [
+    {
+      "shape_hash": "bba6f67f",
+      "models": {
+        "genai/infer/torchtitan_flash_next_ple_conv_s4_d2560_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "add_4",
+                "clamp_min",
+                "clamp_min_1",
+                "clamp_min_2",
+                "clamp_min_3",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_10",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "convert_element_type_9",
+                "div",
+                "exp",
+                "ge",
+                "ge_1",
+                "ge_2",
+                "ge_3",
+                "index",
+                "index_1",
+                "index_2",
+                "index_3",
+                "iota",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "neg",
+                "select",
+                "select_1",
+                "select_2",
+                "select_3",
+                "select_4",
+                "select_5",
+                "select_6",
+                "select_7",
+                "sub",
+                "sub_1",
+                "sub_2",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,10240],"bf16"],
+        [[16384],"i64",{"gen":["runs",0,15361,16,16,1]}],
+        [[10240,1,4],"bf16"],
+        [[16384,10240],"bf16"]
+      ]
+    }
+  ]
+}
