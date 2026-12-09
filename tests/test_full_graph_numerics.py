@@ -1168,3 +1168,54 @@ def test_numerics_gate_compares_against_eager_when_fp64_is_nonfinite():
     )
     assert not ok
     assert "fp64 reference is nonfinite" in details[0]
+
+
+@torch.library.custom_op("bbnum::no_double", mutates_args=())
+def _no_double(x: torch.Tensor) -> torch.Tensor:
+    if x.dtype == torch.float64:
+        raise NotImplementedError("no_double not implemented for 'Double'")
+    return x * 3
+
+
+def test_fp64_reference_runs_ops_without_double_kernels_in_float32():
+    from full_graph_harness import upcast_reference
+
+    def graph(x):
+        return torch.ops.bbnum.no_double(x.sin()).cos()
+
+    islanded = set()
+    x = torch.randn(64)
+    reference = upcast_reference(graph, lambda: (x,), 0, torch.float64, islanded=islanded)
+    assert reference.dtype == torch.float64
+    assert islanded == {"bbnum.no_double.default"}
+    expected = (x.double().sin().float() * 3).double().cos()
+    assert torch.equal(reference, expected)
+
+
+def launch_user_triton(x):
+    # Stands in for a rewritten user kernel (the gate keys on the name): an op with no float64 kernel.
+    return torch.ops.bbnum.no_double(x)
+
+
+class _IslandedUserKernelGraph(torch.nn.Module):
+    def __init__(self, shift):
+        super().__init__()
+        self.shift = shift
+
+    def forward(self, x):
+        # float32 loses x's low bits when shift is large; the float64 reference does not.
+        return launch_user_triton(x + self.shift - self.shift)
+
+
+def test_user_kernel_gate_flags_pass_precision_against_float32_islands_as_weak_anchor():
+    def compiled(x):
+        return launch_user_triton(x)
+
+    summary, _ = run_numerics_gate(
+        _IslandedUserKernelGraph(1e4), compiled, lambda: [torch.randn(4096)], label="c", variant="default", seeds=1)
+    assert summary["label"] == "pass_precision"
+    assert summary["reference_float32_islands"] == ["bbnum.no_double.default"]
+    assert summary["weak_anchor"] is True
+    clean, _ = run_numerics_gate(
+        _IslandedUserKernelGraph(0.0), compiled, lambda: [torch.randn(4096)], label="c", variant="default", seeds=1)
+    assert "weak_anchor" not in clean
