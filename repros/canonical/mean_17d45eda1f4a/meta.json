@@ -1,0 +1,26 @@
+{
+  "pattern_hash": "17d45eda1f4a",
+  "kind": "reduction",
+  "reduction_types": [
+    "mean"
+  ],
+  "n_ops": 12,
+  "origin_ops": [
+    "aten.add.Scalar",
+    "aten.mean.dim",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.pow.Tensor_Scalar",
+    "aten.rsqrt.default",
+    "aten.sigmoid.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default"
+  ],
+  "n_models": 1,
+  "models": [
+    "genai/train/torchtitan_flash_next_input_dtype_gated_rms_norm_h48_d128"
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "points": [
+    {
+      "shape_hash": "9b3b67c7",
+      "models": {
+        "genai/train/torchtitan_muse_spark_input_scaled_rms_norm_d8192": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "div",
+                "mul",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,8192],"bf16"],
+        [[8192],"bf16"],
+        [[16384,8192],"bf16"],
+        [[16384,1],"f32"],
+        ["S",[8192]]
+      ]
+    },
+    {
+      "shape_hash": "6cc69e0e",
+      "models": {
+        "genai/train/torchtitan_muse_spark_input_scaled_rms_norm_d8192": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "div",
+                "mul",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,8192],"bf16"],
+        [[8192],"bf16"],
+        [[4096,8192],"bf16"],
+        [[4096,1],"f32"],
+        ["S",[8192]]
+      ]
+    }
+  ]
+}
