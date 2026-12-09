@@ -679,6 +679,9 @@ def run_numerics_gate(
 ) -> tuple[dict[str, Any], Any]:
     """Validate ``compiled_fn`` against eager (``torch._dynamo.utils.same``) for seeds ``0..seeds-1``.
 
+    Graphs that launch rewritten user-Triton kernels are judged by :func:`_ut_run_numerics_gate` instead (fp32
+    reference, pass / pass_precision / fail labels).
+
     ``make_inputs`` is called, after seeding the global RNG, for every run.
     Every seed runs even after a failure so the summary always holds one
     record per seed. Returns ``(summary, first_eager_output)``; on failure
@@ -701,6 +704,14 @@ def run_numerics_gate(
     still timed. Otherwise the raised error is the first seed's that is not
     ``reference_unavailable``.
     """
+    from user_triton import launches_user_triton
+
+    if launches_user_triton(eager_fn):
+        # Janani's rule for user-Triton graphs: fp32 reference, pass/pass_precision/fail labels (see _ut_run_numerics_gate).
+        return _ut_run_numerics_gate(
+            eager_fn, compiled_fn, make_inputs, label=label, variant=variant, seeds=seeds,
+            non_semantic_output_leaves=non_semantic_output_leaves,
+        )
     records: list[dict[str, Any]] = []
     first_error: FullGraphNumericsError | None = None
     first_eager_out = None
@@ -778,6 +789,394 @@ def run_numerics_gate(
         "unjustified_skipped_output_leaves": unjustified,
         "eager_unstable_output_leaves": sorted(unstable_leaves),
     }
+    if first_error is not None:
+        first_error.numerics = summary
+        first_error.failed_variant = variant
+        raise first_error
+    return summary, first_eager_out
+
+
+
+# ---------------------------------------------------------------------------
+# User-Triton graphs: the repro checker's rule (Janani, 11/03-11/10): an fp32
+# reference (upcast_reference) with pass / pass_precision / fail labels, the same
+# tolerance as check_eager_numerics; eager only when a kernel cannot run in fp32.
+# run_numerics_gate dispatches here for graphs that launch rewritten user kernels;
+# every other graph keeps upstream's gate.
+# ---------------------------------------------------------------------------
+def _ut_reference_lookup(reference: Any, baseline_spec: Any):
+    """``lookup(index, dtype)``: the reference leaf for output ``index`` of
+    ``dtype``, from ``reference`` (a tree, or a callable taking the reference
+    dtype, called at most once per dtype), or ``None``."""
+    import torch
+    from torch.utils._pytree import tree_flatten
+
+    from numerics import reference_dtype
+
+    cache: dict[Any, list[Any] | None] = {}
+
+    def leaves(target: Any) -> list[Any] | None:
+        if target not in cache:
+            tree = reference(target) if callable(reference) else reference
+            flat, spec = tree_flatten(tree) if tree is not None else (None, None)
+            cache[target] = flat if spec == baseline_spec else None
+        return cache[target]
+
+    def lookup(index: int, dtype: Any) -> Any | None:
+        if reference is None:
+            return None
+        target = reference_dtype(dtype)
+        flat = leaves(target)
+        if flat is None and target == torch.float64 and callable(reference):
+            # No float64 run (e.g. user Triton kernels have no float64 MMA):
+            # the float32 run still removes the graph's low-precision casts.
+            flat = leaves(torch.float32)
+        ref = flat[index] if flat is not None else None
+        return ref if isinstance(ref, torch.Tensor) else None
+
+    return lookup
+
+
+def _ut_leaf_check(skip_leaves: set[int] | frozenset[int], lookup: Any):
+    """Per-leaf rule for :func:`numerics.anchored_gate` (candidate = compiled)."""
+    import torch
+
+    from numerics import judge_float_leaf
+
+    def fail(detail: str, fields: dict[str, Any] | None = None, ratio=math.inf):
+        return {**(fields or {}), "pass": False, "detail": detail}, ratio
+
+    def check(index: int, got: Any, expected: Any, _ref: Any):
+        if isinstance(expected, torch.Tensor) != isinstance(got, torch.Tensor):
+            return fail("tensor/non-tensor mismatch")
+        if not isinstance(expected, torch.Tensor):
+            both_nan = (
+                isinstance(expected, float)
+                and isinstance(got, float)
+                and math.isnan(expected)
+                and math.isnan(got)
+            )
+            if expected != got and not both_nan:
+                return fail(f"{got!r} != {expected!r}")
+            return {"pass": True}, None
+        if expected.shape != got.shape:
+            return fail(f"shape {list(got.shape)} != {list(expected.shape)}")
+        if expected.dtype != got.dtype:
+            return fail(f"dtype {got.dtype} != {expected.dtype}")
+        if index in skip_leaves:
+            return {"skip": "stochastic"}, None
+        if not (expected.is_floating_point() or expected.is_complex()):
+            if not torch.equal(expected, got):
+                return fail(f"{expected.dtype} values differ")
+            return {"pass": True}, None
+        def reference() -> Any | None:
+            ref = lookup(index, expected.dtype)
+            # A same-precision fallback run identical to eager (nothing was
+            # upcast) carries no information: judge against eager alone.
+            if ref is not None and ref.dtype == expected.dtype and torch.equal(ref, expected):
+                return None
+            return ref
+
+        record = judge_float_leaf(expected, got, reference)
+        if record["label"] != "fail":
+            return {**record, "pass": True}, None
+        return fail(
+            f"{record.get('detail', 'outside tolerance')} vs {record['reference']} "
+            f"(max_ratio={record['max_ratio']:.3g}) shape={list(expected.shape)} "
+            f"dtype={expected.dtype}",
+            record,
+            record["max_ratio"],
+        )
+
+    return check
+
+
+def _ut_reference_kind(per_output: list[dict[str, Any]]) -> str:
+    """``"eager"`` when an output that missed eager had no reference to judge
+    it against, ``"none"`` when no output needed one, else the reference runs
+    used (``"fp32"``, ``"fp64"`` or ``"fp32+fp64"``)."""
+    if any(e.get("needs_reference") for e in per_output):
+        return "eager"
+    kinds = sorted({e["reference"] for e in per_output if e.get("reference") not in (None, "eager")})
+    return "+".join(kinds) or "none"
+
+
+def _ut_output_records(
+    reference: Any | None,
+    baseline: Any,
+    candidate: Any,
+    *,
+    skip_leaves: set[int] | frozenset[int] = frozenset(),
+) -> dict[str, Any]:
+    """Per-leaf records for :func:`_ut_compare_outputs`, in the oracle gate's format.
+
+    Returns :func:`numerics.anchored_gate`'s dict (``pass``, ``per_output``,
+    ``worst_output_idx``, ``ref_precision``) plus ``reference``
+    (:func:`_ut_reference_kind`). Float records carry
+    :func:`numerics.judge_float_leaf`'s fields (``label``, ``reference``,
+    ``max_ratio``, RMSEs); failing records also a ``detail`` message. A
+    structure mismatch has no per-leaf records and a top-level ``detail``.
+    """
+    from torch.utils._pytree import tree_flatten
+
+    from numerics import anchored_gate
+
+    baseline_leaves, baseline_spec = tree_flatten(baseline)
+    candidate_leaves, candidate_spec = tree_flatten(candidate)
+    if candidate_spec != baseline_spec:
+        return {
+            "pass": False,
+            "per_output": [],
+            "worst_output_idx": None,
+            "ref_precision": "none",
+            "reference": "none",
+            "detail": f"output structure differs: {str(candidate_spec)[:500]}",
+        }
+    records = anchored_gate(
+        candidate_leaves,
+        baseline_leaves,
+        [None] * len(baseline_leaves),
+        frozenset(),
+        leaf_check=_ut_leaf_check(
+            skip_leaves, _ut_reference_lookup(reference, baseline_spec)
+        ),
+        ref_precision="eager",
+    )
+    records["reference"] = records["ref_precision"] = _ut_reference_kind(
+        records["per_output"]
+    )
+    return records
+
+
+
+
+
+
+def _ut_compare_outputs(
+    reference: Any | None,
+    baseline: Any,
+    candidate: Any,
+    *,
+    skip_leaves: set[int] | frozenset[int] = frozenset(),
+) -> tuple[bool, list[str]]:
+    """Compare nested outputs with the repro checker's rule.
+
+    ``baseline`` is the eager run and ``candidate`` the compiled run. Float
+    leaves pass unless :func:`numerics.judge_float_leaf` labels them
+    ``fail`` (``pass_precision`` passes). ``reference`` is the upcast eager
+    run: a tree, ``None`` (eager only), or a callable taking the reference
+    dtype (``numerics.reference_dtype``) and returning that run or ``None``.
+    Non-float leaves must equal eager exactly. Structure, shape and dtype must
+    match eager. Leaf indices in ``skip_leaves`` are only checked for shape
+    and dtype.
+
+    Returns ``(matches, details)`` where ``details`` is bounded to a few
+    messages so failure records stay small for large graphs.
+    """
+    records = _ut_output_records(
+        reference, baseline, candidate, skip_leaves=skip_leaves
+    )
+    return records["pass"], _details(records)
+
+
+def _ut_validate_numerics(
+    eager_fn: Any,
+    compiled_fn: Any,
+    make_inputs: Any,
+    *,
+    label: str = "compiled",
+    seed: int = FULL_GRAPH_NUMERICS_SEED,
+    skip_output_leaves: set[int] | frozenset[int] = frozenset(),
+    info: dict[str, Any] | None = None,
+) -> tuple[Any, str]:
+    """Compare the outputs of one seeded eager/compiled sample.
+
+    Every run (eager, compiled, upcast references, eager rerun) gets fresh
+    inputs from ``make_inputs`` under ``seed``. Outputs are judged with
+    :func:`_ut_compare_outputs`; the float32 / float64 reference runs happen only
+    when an output misses eager. On mismatch, eager is rerun to distinguish
+    eager nondeterminism from a stable compiled mismatch. ``skip_output_leaves``
+    indexes the flattened outputs, e.g. from RNG detection.
+
+    Returns ``(eager_output, reference)`` where ``reference`` is
+    :func:`_ut_reference_kind`'s. ``info`` gets ``label``, the worst
+    float-output label of a passing sample (``pass`` or ``pass_precision``),
+    and ``ref_num_stages`` = 1 when a replayed user-Triton kernel ran the
+    upcast reference with one pipeline stage (its captured configs did not
+    fit in shared memory at the reference precision).
+    """
+    import functools
+
+    eager = _run_seeded(eager_fn, make_inputs, seed)
+    skip = frozenset(skip_output_leaves)
+
+    from user_triton import SINGLE_STAGE_RETRIES
+
+    @functools.cache
+    def reference(target: Any) -> Any | None:
+        retries = len(SINGLE_STAGE_RETRIES)
+        ref = upcast_reference(eager_fn, make_inputs, seed, target)
+        if info is not None and len(SINGLE_STAGE_RETRIES) > retries:
+            info["ref_num_stages"] = 1
+        return ref
+
+    compiled = _run_seeded(compiled_fn, make_inputs, seed)
+    records = _ut_output_records(reference, eager, compiled, skip_leaves=skip)
+    reference_kind = records["reference"]
+    if info is not None and records["pass"]:
+        info["label"] = (
+            "pass_precision"
+            if any(e.get("label") == "pass_precision" for e in records["per_output"])
+            else "pass"
+        )
+    if not records["pass"]:
+        eager_repeat = _run_seeded(eager_fn, make_inputs, seed)
+        eager_stable, _ = _ut_compare_outputs(
+            reference, eager, eager_repeat, skip_leaves=skip
+        )
+        classification = (
+            "stable_eager_vs_compiled_mismatch"
+            if eager_stable
+            else "eager_self_instability"
+        )
+        details = _details(records)
+        raise FullGraphNumericsError(
+            f"{label} output mismatch (seed={seed}, reference "
+            f"{reference_kind}, {classification}): {'; '.join(details)}",
+            classification=classification,
+            seed_record={
+                "seed": seed,
+                "pass": False,
+                "reference": reference_kind,
+                "failure_classification": classification,
+                "eager_self_check": {"pass": eager_stable},
+                "diagnostics": details,
+                "worst_output_idx": records["worst_output_idx"],
+                "per_output": _failing_records(records),
+            },
+        )
+    return eager, reference_kind
+
+
+def _ut_run_numerics_gate(
+    eager_fn: Any,
+    compiled_fn: Any,
+    make_inputs: Any,
+    *,
+    label: str,
+    variant: str,
+    seeds: int,
+    non_semantic_output_leaves: set[int] | frozenset[int] = frozenset(),
+) -> tuple[dict[str, Any], Any]:
+    """Validate ``compiled_fn`` against eager (:func:`_ut_compare_outputs`) for seeds ``0..seeds-1``.
+
+    ``make_inputs`` is called, after seeding the global RNG, for every run.
+    Every seed runs even after a failure so the summary always holds one
+    record per seed. Returns ``(summary, first_eager_output)``; on failure
+    raises the first ``FullGraphNumericsError`` with ``numerics`` and
+    ``failed_variant`` attached.
+
+    ``reference`` in the summary records which reference runs were used
+    (:func:`_ut_reference_kind`; ``eager`` when an output needed the upcast
+    reference and that run failed, so it was judged against eager alone) and
+    ``label`` the worst of ``pass`` / ``pass_precision`` / ``fail``. Graphs
+    with user-defined Triton kernels get the same rule: the kernels run in
+    the float32 reference too. Status is ``unanchored_user_kernel`` rather
+    than ``fail`` only when such a graph has no usable reference at all: no
+    upcast run, and eager does not reproduce itself.
+
+    Status is ``numerics_unavailable`` rather than ``pass`` when RNG-dependent
+    output leaves are not listed in ``non_semantic_output_leaves`` (an
+    explicit output contract) or RNG detection failed.
+    """
+    records: list[dict[str, Any]] = []
+    first_error: FullGraphNumericsError | None = None
+    first_eager_out = None
+    rng_leaves = rng_dependent_output_leaves(eager_fn, make_inputs)
+    reference_kinds: set[str] = set()
+    labels: list[str] = []
+    ref_num_stages = None
+    for seed in range(seeds):
+        info: dict[str, Any] = {}
+        try:
+            eager_out, reference_kind = _ut_validate_numerics(
+                eager_fn,
+                compiled_fn,
+                make_inputs,
+                label=label,
+                seed=seed,
+                skip_output_leaves=rng_leaves or frozenset(),
+                info=info,
+            )
+        except FullGraphNumericsError as exc:
+            ref_num_stages = ref_num_stages or info.get("ref_num_stages")
+            records.append(exc.seed_record)
+            reference_kinds.add(exc.seed_record["reference"])
+            first_error = first_error or exc
+            continue
+        ref_num_stages = ref_num_stages or info.get("ref_num_stages")
+        labels.append(info["label"])
+        reference_kinds.add(reference_kind)
+        if first_eager_out is None:
+            first_eager_out = eager_out
+        del eager_out
+        records.append(
+            {
+                "seed": seed,
+                "pass": True,
+                "reference": reference_kind,
+                "failure_classification": None,
+                "eager_self_check": None,
+                "diagnostics": [],
+                "worst_output_idx": None,
+                "per_output": [],
+            }
+        )
+    skipped = sorted(rng_leaves or ())
+    unjustified = [leaf for leaf in skipped if leaf not in non_semantic_output_leaves]
+    from user_triton import launches_user_triton
+
+    unanchored = (
+        first_error is not None
+        and launches_user_triton(eager_fn)
+        and all(
+            r["reference"] == "eager" and not r["eager_self_check"]["pass"]
+            for r in records
+            if not r["pass"]
+        )
+    )
+    if unanchored:
+        status = "unanchored_user_kernel"
+        if first_eager_out is None:
+            first_eager_out = _run_seeded(eager_fn, make_inputs, 0)
+    elif first_error:
+        status = "fail"
+    elif unjustified or rng_leaves is None:
+        status = "numerics_unavailable"
+    else:
+        status = "pass"
+    summary = {
+        "status": status,
+        "seeds": records,
+        "method": "numerics.judge_float_leaf",
+        "tolerance": "numerics.precision_tolerance",
+        "reference": (
+            next(iter(reference_kinds)) if len(reference_kinds) == 1 else "mixed"
+        ),
+        "reference_available": "eager" not in reference_kinds,
+        "label": (
+            "fail"
+            if first_error is not None
+            else "pass_precision" if "pass_precision" in labels else "pass"
+        ),
+        **({"ref_num_stages": ref_num_stages} if ref_num_stages else {}),
+        "rng_detection_ok": rng_leaves is not None,
+        "skipped_rng_output_leaves": skipped,
+        "unjustified_skipped_output_leaves": unjustified,
+    }
+    if unanchored:
+        summary["label"] = None
+        return summary, first_eager_out
     if first_error is not None:
         first_error.numerics = summary
         first_error.failed_variant = variant
@@ -3738,7 +4137,11 @@ def _flatten_printed_graph_classes(classes):
 
 
 def load_graph_class_from_source(
-    content: str, path: str | Path, *, custom_ops: frozenset[str] = frozenset(),
+    content: str,
+    path: str | Path,
+    *,
+    custom_ops: frozenset[str] = frozenset(),
+    user_triton: Any = None,
 ):
     tree = ast.parse(content, filename=str(path))
     graph_classes = [node for node in tree.body if isinstance(node, ast.ClassDef)
@@ -3749,16 +4152,18 @@ def load_graph_class_from_source(
         tree = ast.parse(content, filename=str(path))
         graph_classes = tree.body
     if len(graph_classes) <= 1:
-        return _load_graph_class_from_source(content, path, custom_ops=custom_ops)
+        return _load_graph_class_from_source(content, path, custom_ops=custom_ops, user_triton=user_triton)
     root = _root_graph_class(tree)
     children = {}
     for node in graph_classes:
         if node is root:
             continue
         children[node.name] = _load_graph_class_from_source(
-            ast.get_source_segment(content, node), path, custom_ops=custom_ops, child_classes=children)
+            ast.get_source_segment(content, node), path, custom_ops=custom_ops, child_classes=children,
+            user_triton=user_triton)
     return _load_graph_class_from_source(
-        ast.get_source_segment(content, root), path, custom_ops=custom_ops, child_classes=children)
+        ast.get_source_segment(content, root), path, custom_ops=custom_ops, child_classes=children,
+        user_triton=user_triton)
 
 
 def _strip_graph_type_annotations(member, path):
@@ -3786,6 +4191,7 @@ def _strip_graph_type_annotations(member, path):
 
 def _load_graph_class_from_source(
     content: str, path: str | Path, *, custom_ops: frozenset[str], child_classes=None,
+    user_triton: Any = None,
 ):
     import builtins
     import inspect
@@ -3806,6 +4212,15 @@ def _load_graph_class_from_source(
             f"{path} must define exactly one torch.nn.Module graph class"
         )
     graph_class = graph_classes[0]
+    # With a resolved bundle (user_triton.ResolvedBundle) covering every
+    # user-Triton HOP call, those calls launch the resolved kernels instead;
+    # otherwise they stay, and full_graph_calls_user_triton refuses the graph.
+    user_triton_launcher = None
+    if user_triton is not None:
+        from user_triton import LAUNCHER_NAME, make_launcher, rewrite_hop_calls
+
+        if rewrite_hop_calls(graph_class, user_triton):
+            user_triton_launcher = make_launcher(user_triton)
     if (
         len(graph_class.bases) != 1
         or ast.unparse(graph_class.bases[0]) not in {"Module", "torch.nn.Module"}
@@ -3884,6 +4299,8 @@ def _load_graph_class_from_source(
         "tensor",
         "torch.nn.Parameter",
     } | symbolic_calls | scalar_builtins.keys() | tensor_constructors
+    if user_triton_launcher is not None:
+        allowed_calls.add(LAUNCHER_NAME)
     allowed_operator_namespaces = BUILTIN_OP_NAMESPACES | COLLECTIVE_OP_NAMESPACES | {
         "aten",
         "fbgemm",
@@ -4083,6 +4500,7 @@ def _load_graph_class_from_source(
                 and node.id not in local_names
                 and node.id
                 not in {"device", "inf", "nan", "super", "tensor", "torch"} | scalar_builtins.keys() | module_types.keys()
+                and not (user_triton_launcher is not None and node.id == LAUNCHER_NAME)
             ):
                 raise ValueError(
                     f"{path} graph method references unsupported global {node.id!r}"
@@ -4280,6 +4698,8 @@ def _load_graph_class_from_source(
             return module_type(*args, **kwargs)
 
     exec_globals["_native_module_on_device"] = native_module_on_device
+    if user_triton_launcher is not None:
+        exec_globals[LAUNCHER_NAME] = user_triton_launcher
     class NativeModuleDeviceConstructors(ast.NodeTransformer):
         """Construct on the target device without swapping fake module parameters."""
 
@@ -4365,7 +4785,14 @@ def load_full_graph_definition(
             raise ValueError("invalid replay dependency operator name")
         custom_ops.add(name)
         custom_ops.add(".".join(name.split(".")[:4]))
-    graph_cls = load_graph_class_from_source(content, path, custom_ops=frozenset(custom_ops))
+    from user_triton import resolve_bundle
+
+    graph_cls = load_graph_class_from_source(
+        content,
+        path,
+        custom_ops=frozenset(custom_ops),
+        user_triton=resolve_bundle(sidecar, scope=str(path.resolve())),
+    )
 
     input_specs = sidecar.get("inputs") or annotation_inputs
     symbols = sidecar.get("symbols")
@@ -5266,6 +5693,22 @@ def instantiate_full_graph(
     return instance
 
 
+def _user_triton_replay_error(definition: FullGraphDefinition) -> UserTritonKernelReplayError:
+    from user_triton import BUNDLE_KEY, RESOLVER_ENV
+
+    unresolved = ""
+    if (definition.metadata or {}).get("sidecar", {}).get(BUNDLE_KEY):
+        unresolved = (
+            f" (its kernel bundle did not resolve here: {RESOLVER_ENV} is "
+            "unset or a kernel changed since capture)"
+        )
+    return UserTritonKernelReplayError(
+        f"{definition.path} launches user-defined Triton kernels by "
+        "kernel_side_table index, which only the capturing process can "
+        f"resolve; replaying it here would fail or run other kernels{unresolved}"
+    )
+
+
 def load_full_graph(
     graph_path_or_definition: str | Path | FullGraphDefinition,
     *,
@@ -5285,11 +5728,7 @@ def load_full_graph(
     if not definition.input_specs and not definition.forward_takes_no_inputs:
         raise RuntimeError(f"{definition.path} has no parseable forward inputs")
     if not allow_user_triton and full_graph_calls_user_triton(definition):
-        raise UserTritonKernelReplayError(
-            f"{definition.path} launches user-defined Triton kernels by "
-            "kernel_side_table index, which only the capturing process can "
-            "resolve; replaying it here would fail or run other kernels"
-        )
+        raise _user_triton_replay_error(definition)
     instance = instantiate_full_graph(definition, default_device=default_device)
     inputs = make_inputs_from_full_graph_specs(
         definition.input_specs,
@@ -5353,11 +5792,7 @@ def prepare_full_graph_execution(
     # the capturing process can resolve. A graph whose kernels were resolved
     # from a bundle no longer calls the HOP, so it passes.
     if full_graph_calls_user_triton(definition):
-        raise UserTritonKernelReplayError(
-            f"{definition.path} launches user-defined Triton kernels by "
-            "kernel_side_table index, which only the capturing process can "
-            "resolve; replaying it here would fail or run other kernels"
-        )
+        raise _user_triton_replay_error(definition)
     sidecar = definition.metadata.get("sidecar") or {}
     symbols = sidecar.get("symbols") or {}
     guards = sidecar.get("guards") or []
