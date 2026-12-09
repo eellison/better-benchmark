@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_kimi_k3_softmax_weighted_sum_n7_d7168",
+  "patterns": [
+    "4a88d611b6af"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json"
+  },
+  "mode": "infer"
+}

@@ -1,0 +1,118 @@
+{
+  "points": [
+    {
+      "shape_hash": "ac784ce2",
+      "models": {
+        "genai/infer/torchtitan_kimi_k3_softmax_weighted_sum_n7_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "add_4",
+                "add_5",
+                "add_6",
+                "amax",
+                "constant_pad_nd",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "div",
+                "exp",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "mul_9",
+                "select",
+                "select_1",
+                "select_2",
+                "select_3",
+                "select_4",
+                "select_5",
+                "select_6",
+                "select_7",
+                "slice_1",
+                "slice_2",
+                "slice_3",
+                "slice_4",
+                "slice_5",
+                "slice_6",
+                "slice_7",
+                "slice_8",
+                "sub",
+                "sum_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64,"s0"],"f32",{"st":["s0",1]}],
+        ["I",1,"8 - s1"],
+        [[64,"s1",7168],"bf16",{"st":["7168*s1",7168,1]}],
+        ["I",1,"Min(1, s1 - 1)"],
+        ["I",2,"Min(2, s1 - 1)"],
+        ["I",3,"Min(3, s1 - 1)"],
+        ["I",4,"Min(4, s1 - 1)"],
+        ["I",5,"Min(5, s1 - 1)"],
+        ["I",6,"Min(6, s1 - 1)"],
+        ["I",6,"Min(7, s1 - 1)"]
+      ],
+      "bindings": {
+        "s1": 7,
+        "s0": 7
+      },
+      "captured_dynamic": true
+    }
+  ],
+  "symbols": {
+    "s1": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 7
+    },
+    "s0": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 7
+    }
+  },
+  "guards": [
+    "s0 - s1 + 8 >= 0",
+    "s0 - s1 + 8 >= 1",
+    "Ne(Max(1, s0 - s1 + 8), 1)",
+    "s0 - s1 + 8 >= 2",
+    "s0 - s1 + 8 >= 3",
+    "Min(2, s1 - 1) < s1",
+    "s0 - s1 + 8 >= 4",
+    "Min(3, s1 - 1) < s1",
+    "s0 - s1 + 8 >= 5",
+    "Min(4, s1 - 1) < s1",
+    "s0 - s1 + 8 >= 6",
+    "Min(5, s1 - 1) < s1",
+    "s0 - s1 + 8 >= 7",
+    "Min(6, s1 - 1) < s1",
+    "s0 - s1 + 8 >= 8",
+    "Min(7, s1 - 1) < s1",
+    "64*s0 - 64*s1 + 512 >= 2"
+  ],
+  "family_identity": "587a4dc4ce50"
+}
