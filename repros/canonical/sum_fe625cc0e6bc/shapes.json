@@ -1,0 +1,56 @@
+{
+  "points": [
+    {
+      "shape_hash": "33f51932",
+      "models": {
+        "genai/train/torchtitan_moe_router_topk_bwd_e128_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "div",
+                "gather",
+                "sigmoid",
+                "sum_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,128],"bf16"],
+        [[16384,4],"i64",{"gen":["index",0,128]}]
+      ]
+    },
+    {
+      "shape_hash": "c9df4ac6",
+      "models": {
+        "genai/train/torchtitan_moe_router_topk_bwd_e128_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "div",
+                "gather",
+                "sigmoid",
+                "sum_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,128],"bf16"],
+        [[4096,4],"i64",{"gen":["index",0,128]}]
+      ]
+    }
+  ]
+}

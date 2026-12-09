@@ -1,0 +1,82 @@
+{
+  "points": [
+    {
+      "shape_hash": "e5cfde4b",
+      "models": {
+        "genai/train/torchtitan_moe_router_topk_bwd_e256_k8": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "div_3",
+                "expand",
+                "full_default",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "neg",
+                "scatter_add",
+                "sigmoid",
+                "sub",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,8],"bf16"],
+        [[16384,8],"f32"],
+        [[16384,1],"f32"],
+        [[16384,8],"i64",{"gen":["index",0,256]}],
+        [[16384,256],"bf16"],
+        ["S",[16384,8]],
+        ["S",[16384,256]]
+      ]
+    },
+    {
+      "shape_hash": "e9e2a752",
+      "models": {
+        "genai/train/torchtitan_moe_router_topk_bwd_e256_k8": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "div_3",
+                "expand",
+                "full_default",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "neg",
+                "scatter_add",
+                "sigmoid",
+                "sub",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,8],"bf16"],
+        [[4096,8],"f32"],
+        [[4096,1],"f32"],
+        [[4096,8],"i64",{"gen":["index",0,256]}],
+        [[4096,256],"bf16"],
+        ["S",[4096,8]],
+        ["S",[4096,256]]
+      ]
+    }
+  ]
+}
