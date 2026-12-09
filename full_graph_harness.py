@@ -912,6 +912,15 @@ _DTYPE_SHORT_NAMES = {
     "f8e5m2": "float8_e5m2",
     "f8e5m2fnuz": "float8_e5m2fnuz",
     "f8e8m0fnu": "float8_e8m0fnu",
+    # the rest of torch's dtype_abbrs (fp4, complex32, bits types)
+    "f4e2m1fnx2": "float4_e2m1fn_x2",
+    "c32": "complex32",
+    "bc32": "bcomplex32",
+    "b1x8": "bits1x8",
+    "b2x4": "bits2x4",
+    "b4x2": "bits4x2",
+    "b8x1": "bits8",
+    "b16x1": "bits16",
 }
 
 
