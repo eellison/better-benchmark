@@ -3223,6 +3223,10 @@ def main():
                     if gap and (best_gap is None or gap > best_gap):
                         best_gap = gap
                 metric_str = f"gap={best_gap:.2f}x" if best_gap else "gap=?"
+                kernel_us = [r["kernel_us"] for _, r in _metric_result_items(result["results"])
+                             if "kernel_us" in r]
+                if kernel_us:
+                    metric_str = f"kernel={min(kernel_us):.1f}us"
             print(f"  [{done+failed}/{len(repros)}] OK  gpu={result['gpu']}  "
                   f"{result['elapsed']:.1f}s  {metric_str}  {repro_name}", flush=True)
             all_results[result["repro"]] = result["results"]
@@ -3976,7 +3980,7 @@ import torch._inductor.metrics as inductor_metrics
 from triton.testing import do_bench
 import importlib.util, math
 from repro_harness import (
-    _unique_graph_count, compile_policy_from_config, compile_repro, load_shape_configs,
+    _unique_graph_count, bench_custom_kernel_point, compile_policy_from_config, custom_kernel_meta, compile_repro, load_shape_configs,
     make_inputs_from_config, make_inputs_safely, preserve_compile_environment,
 )
 from byte_accounting import analyze_bytes_effective, sol_result_fields
@@ -4567,6 +4571,19 @@ def bench_one(task_key):
     shape_items = _shape_items_for_task(configs, selected_shape, all_shapes)
 
     all_results = {{}}
+    if custom_kernel_meta(repro_path) is not None:
+        # One launch of a kernel Inductor does not generate: no compile, no
+        # coordinate descent, no memcopy SOL (see repro_harness).
+        def bench(fn):
+            return do_bench(fn, warmup={args_dict["n_warmup"]}, rep={args_dict["n_rep"]}, return_mode="min")
+
+        for shape_name, shape_config in shape_items:
+            label = shape_name if shape_config is not None else "default"
+            all_results[label] = bench_custom_kernel_point(
+                mod.Repro, shape_config or next(iter(configs.values())), bench=bench,
+                rounds=N_ROUNDS, setup_lock=gpu_setup_lock, bench_lock=gpu_bench_lock)
+        return all_results
+
     for shape_name, shape_config in shape_items:
         compile_policy = compile_policy_from_config(
             shape_config
