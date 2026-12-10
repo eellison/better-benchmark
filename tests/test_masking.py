@@ -14,6 +14,7 @@ from capture_hook import (
     graph_node_accounting,
     mask_reason,
     mask_reasons,
+    node_mask_counts,
 )
 
 
