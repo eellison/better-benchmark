@@ -20,7 +20,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from jagged_inputs import JAGGED_KINDS, resolve_total
+from jagged_inputs import JAGGED_KINDS, resolve_max_len, resolve_total
 from jagged_inputs import make_jagged_tensor as make_synthetic_jagged_tensor
 
 
@@ -3248,11 +3248,15 @@ def write_full_graph_metadata(
                 ]
             for spec in payload["inputs"]:
                 gen = spec.get("gen") or {}
-                total = gen.get("total") if gen.get("kind") in JAGGED_KINDS else {}
-                if "sym" in total:
-                    total["sym"] = renamed.get(total["sym"], total["sym"])
-                elif "size" in total:
-                    total["size"][0] = renamed.get(total["size"][0], total["size"][0])
+                if gen.get("kind") not in JAGGED_KINDS:
+                    continue
+                caps = gen.get("max_len")
+                refs = [gen["total"], *(caps if isinstance(caps, list) else [])]
+                for ref in refs:
+                    if "sym" in ref:
+                        ref["sym"] = renamed.get(ref["sym"], ref["sym"])
+                    elif "size" in ref:
+                        ref["size"][0] = renamed.get(ref["size"][0], ref["size"][0])
         storage_groups = {}
         for spec in payload["inputs"]:
             if spec.get("alias_group") is not None:
@@ -5736,7 +5740,14 @@ def make_inputs_from_full_graph_specs(
             continue
         gen = _generation_spec(spec) or {}
         if kind == "tensor" and gen.get("kind") in JAGGED_KINDS:
-            spec = {**spec, "gen": {**gen, "total_value": resolve_total(gen, input_specs)}}
+            spec = {
+                **spec,
+                "gen": {
+                    **gen,
+                    "total_value": resolve_total(gen, input_specs),
+                    "max_len": resolve_max_len(gen, input_specs),
+                },
+            }
         if kind == "symint":
             inputs[index] = int(spec.get("value", 32))
         elif kind == "scalar":

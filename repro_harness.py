@@ -668,7 +668,7 @@ def _structure_inputs(config: dict, arms: Mapping[str, str]) -> dict[str, torch.
     """CPU lengths of every jagged lengths/offsets input of the config, by
     input name, drawn from ``arms["length"]`` (default ``uniform``) with
     ``arms["pairing"]`` for paired inputs (see kernel_sensitivity)."""
-    from jagged_inputs import JAGGED_KINDS, OFFSETS_KIND, resolve_total
+    from jagged_inputs import JAGGED_KINDS, OFFSETS_KIND, resolve_max_len, resolve_total
     from kernel_sensitivity import JaggedInput, structure_lengths
 
     jagged = []
@@ -683,7 +683,7 @@ def _structure_inputs(config: dict, arms: Mapping[str, str]) -> dict[str, torch.
             spec["name"], "offsets" if offsets else "lengths",
             spec["shape"][0] - 1 if offsets else spec["shape"][0],
             int(gen["total_value"]) if "total_value" in gen else resolve_total(gen, config["inputs"]),
-            gen.get("max_len"), spec["dtype"], pair_with))
+            resolve_max_len(gen, config["inputs"]), spec["dtype"], pair_with))
     if not jagged:
         return {}
     return structure_lengths(
