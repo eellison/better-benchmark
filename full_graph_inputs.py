@@ -605,4 +605,8 @@ def make_jagged_tensor(spec: dict[str, Any], gen: dict[str, Any], default_device
 
 def is_jagged(gen: dict[str, Any]) -> bool:
     """A generator of this module (the repro capture's own ``offsets`` generator has a ``high`` instead)."""
-    return gen.get("kind") == "lengths" or (gen.get("kind") == "offsets" and "total" in gen)
+    from jagged_inputs import JAGGED_KINDS
+
+    # jagged_inputs' own lengths/offsets generators are pinned too: never re-inferred over.
+    return gen.get("kind") == "lengths" or (gen.get("kind") == "offsets" and "total" in gen) \
+        or gen.get("kind") in JAGGED_KINDS
