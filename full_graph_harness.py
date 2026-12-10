@@ -1678,6 +1678,97 @@ def _harvest_shape_env(shape_env: Any) -> dict | None:
     return {"symbols": symbols, "guards": guards, "captured_dynamic": True}
 
 
+def input_bound_symbol_values(gm: Any) -> dict:
+    """{symbol: value} for graph inputs that are (or have dims that are) a bare symbol, from the concrete input specs
+    the ingest loader recorded (``gm.meta["better_benchmark_input_specs"]``)."""
+    import torch
+
+    specs = (gm.meta or {}).get("better_benchmark_input_specs") or []
+    placeholders = [n for n in gm.graph.nodes if n.op == "placeholder"]
+    values: dict = {}
+    if len(specs) != len(placeholders):
+        return values
+    for node, spec in zip(placeholders, specs):
+        if not isinstance(spec, dict):
+            continue
+        val = node.meta.get("val")
+        # Only concrete observations: a value recorded next to a symbolic expression (a saved symbol family's point
+        # or optimization hint) is not one, and upstream must keep requiring an explicit binding for it.
+        if isinstance(val, torch.SymInt) and spec.get("kind") == "symint":
+            if spec.get("symbolic_expr") or spec.get("expr"):
+                continue
+            pairs = [(val, spec.get("value", spec.get("hint")))]
+        elif isinstance(val, torch.Tensor) and "shape" in spec:
+            symbolic = {int(d["dim"]) for d in spec.get("symbolic_dims") or []}
+            pairs = [p for i, p in enumerate(zip(val.shape, spec["shape"])) if i not in symbolic]
+        else:
+            continue
+        for sym, concrete in pairs:
+            expr = getattr(getattr(sym, "node", None), "expr", None)
+            if expr is not None and expr.is_Symbol and isinstance(concrete, int) and not isinstance(concrete, bool):
+                values[expr] = concrete
+    return values
+
+
+def _input_derived_unbacked_symbols(gm: Any) -> tuple[set, set]:
+    """``(input_bound, derived)``: unbacked symbols graph inputs carry, and those first introduced by a view or a
+    shape read (sym_size/sym_stride/sym_numel/sym_storage_offset) whose arguments carry only such symbols."""
+    import torch
+    from torch.fx.experimental.symbolic_shapes import free_unbacked_symbols
+    from torch.utils import _pytree as pytree
+
+    def unbacked(values) -> set:
+        return {
+            s for v in pytree.tree_leaves(values)
+            if isinstance(v, (torch.Tensor, torch.SymInt, torch.SymFloat, torch.SymBool))
+            for s in free_unbacked_symbols(v)
+        }
+
+    shape_reads = {
+        torch.ops.aten.sym_size.int, torch.ops.aten.sym_stride.int,
+        torch.ops.aten.sym_numel.default, torch.ops.aten.sym_storage_offset.default,
+    }
+    seen: set = set()
+    bound: set = set()
+    derived: set = set()
+    for node in gm.graph.nodes:
+        produced = unbacked(node.meta.get("val")) - seen
+        seen |= produced
+        if node.op == "placeholder":
+            bound |= produced
+            continue
+        if node.op != "call_function" or not produced:
+            continue
+        target = node.target
+        args = unbacked([a.meta.get("val") if isinstance(a, torch.fx.Node) else a
+                         for a in pytree.tree_leaves((node.args, node.kwargs))])
+        is_view = isinstance(target, torch._ops.OpOverload) and target.is_view
+        if (is_view or target in shape_reads) and args <= bound | derived:
+            derived |= produced
+    return bound, derived
+
+
+def _bind_input_unbacked_symbols(gm: Any, block: dict) -> dict | None:
+    """``block`` with the recorded values of input-bound unbacked symbols as ``observed_value`` and without the
+    unbacked symbols that are functions of the inputs alone (see :func:`_input_derived_unbacked_symbols`)."""
+    values = {str(s): v for s, v in input_bound_symbol_values(gm).items()}
+    _, derived = _input_derived_unbacked_symbols(gm)
+    derived = {str(s) for s in derived}
+    symbols = {}
+    for name, definition in block["symbols"].items():
+        if definition.get("unbacked") and name in derived:
+            continue
+        if definition.get("unbacked") and name in values and "observed_value" not in definition:
+            definition = {**definition, "observed_value": values[name]}
+        symbols[name] = definition
+    if not symbols:
+        return None
+    import re as _re
+
+    guards = [g for g in block["guards"] if not (set(_re.findall(r"\bu\d+\b", g)) & derived)]
+    return {**block, "symbols": symbols, "guards": guards}
+
+
 def _shape_env_from_gm(gm: Any) -> Any:
     """The live ShapeEnv backing symbolic tensor layouts, capacity or scalar inputs."""
     import torch
@@ -2762,6 +2853,8 @@ def graph_constraints_from_gm(
     # ShapeEnv, so the sidecar's symbolic shape/stride exprs can be evaluated
     # at the hint (or any valid binding) by a consumer. None for static.
     shape_env_block = _harvest_shape_env(_shape_env_from_gm(gm))
+    if shape_env_block is not None:
+        shape_env_block = _bind_input_unbacked_symbols(gm, shape_env_block)
     if shape_env_block is not None:
         payload["symbols"] = shape_env_block["symbols"]
         payload["guards"] = shape_env_block["guards"]
