@@ -29,6 +29,18 @@ NUMERICS_TOLERANCE = 1e-2
 _MAX_NUMERICS_DETAILS = 8
 
 
+class UserTritonKernelReplayError(RuntimeError):
+    """A saved full graph calls user-defined Triton kernels it cannot resolve."""
+
+
+def full_graph_calls_user_triton(definition: "FullGraphDefinition") -> bool:
+    from replay_dependencies import full_graph_calls_user_triton as _calls
+
+    return _calls(
+        definition.graph_cls, (definition.metadata or {}).get("sidecar") or {}
+    )
+
+
 class FullGraphNumericsError(RuntimeError):
     """Raised when compiled outputs do not match eager outputs."""
 
@@ -77,6 +89,7 @@ def _float64_inputs(inputs: Any, dtype: Any = None) -> Any:
         return copies[id(value)]
 
     return tree_map(upcast, inputs)
+
 
 
 def _run_seeded(fn: Any, make_inputs: Any, seed: int, *, upcast: Any = False) -> Any:
@@ -142,6 +155,7 @@ def _offload(value: Any) -> tuple[Any, list[Any]]:
     return tree_unflatten(leaves, spec), devices
 
 
+
 def _restore(value: Any, devices: list[Any]) -> Any:
     from torch.utils._pytree import tree_flatten, tree_unflatten
 
@@ -149,7 +163,9 @@ def _restore(value: Any, devices: list[Any]) -> Any:
     return tree_unflatten([leaf if d is None else leaf.to(d) for leaf, d in zip(leaves, devices)], spec)
 
 
-def _fp64_reference(fn: Any, make_inputs: Any, seed: int, dtype: Any = None) -> tuple[Any | None, str | None]:
+def _fp64_reference(
+    fn: Any, make_inputs: Any, seed: int, dtype: Any = None, keep_float8: bool = False,
+) -> tuple[Any | None, str | None]:
     """Run a float64 (or ``dtype``) copy of ``fn`` on such copies of the narrower float inputs.
 
     Casts to narrower float dtypes inside ``fn`` also produce float64 (or
@@ -171,12 +187,28 @@ def _fp64_reference(fn: Any, make_inputs: Any, seed: int, dtype: Any = None) -> 
 
         def run(*inputs: Any) -> Any:
             # only the run: under the mode, make_inputs' randn(dtype=float32) would draw different float64 values
-            with float64_casts_mode(dtype):
+            with float64_casts_mode(dtype, keep_float8=keep_float8):
                 return fn64(*inputs)
 
         return _run_seeded(run, make_inputs, seed, upcast=dtype), None
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"[:300]
+
+
+def upcast_reference(
+    fn: Any,
+    make_inputs: Any,
+    seed: int,
+    target: Any,
+    errors: list[str] | None = None,
+) -> Any | None:
+    """The ``target``-precision reference of ``_fp64_reference`` (float inputs, parameters, casts and factory
+    dtypes narrower than ``target`` upcast), with casts to float8 keeping their quantization. Returns ``None``
+    when the run fails (unsupported dtype, OOM, ...), appending the error to ``errors``."""
+    out, error = _fp64_reference(fn, make_inputs, seed, dtype=target, keep_float8=True)
+    if error is not None and errors is not None:
+        errors.append(error)
+    return out
 
 
 def _has_low_precision_leaf(value: Any) -> bool:
@@ -647,6 +679,9 @@ def run_numerics_gate(
 ) -> tuple[dict[str, Any], Any]:
     """Validate ``compiled_fn`` against eager (``torch._dynamo.utils.same``) for seeds ``0..seeds-1``.
 
+    Graphs that launch rewritten user-Triton kernels are judged by :func:`_ut_run_numerics_gate` instead (fp32
+    reference, pass / pass_precision / fail labels).
+
     ``make_inputs`` is called, after seeding the global RNG, for every run.
     Every seed runs even after a failure so the summary always holds one
     record per seed. Returns ``(summary, first_eager_output)``; on failure
@@ -669,6 +704,14 @@ def run_numerics_gate(
     still timed. Otherwise the raised error is the first seed's that is not
     ``reference_unavailable``.
     """
+    from user_triton import launches_user_triton
+
+    if launches_user_triton(eager_fn):
+        # Janani's rule for user-Triton graphs: fp32 reference, pass/pass_precision/fail labels (see _ut_run_numerics_gate).
+        return _ut_run_numerics_gate(
+            eager_fn, compiled_fn, make_inputs, label=label, variant=variant, seeds=seeds,
+            non_semantic_output_leaves=non_semantic_output_leaves,
+        )
     records: list[dict[str, Any]] = []
     first_error: FullGraphNumericsError | None = None
     first_eager_out = None
@@ -746,6 +789,394 @@ def run_numerics_gate(
         "unjustified_skipped_output_leaves": unjustified,
         "eager_unstable_output_leaves": sorted(unstable_leaves),
     }
+    if first_error is not None:
+        first_error.numerics = summary
+        first_error.failed_variant = variant
+        raise first_error
+    return summary, first_eager_out
+
+
+
+# ---------------------------------------------------------------------------
+# User-Triton graphs: the repro checker's rule (Janani, 11/03-11/10): an fp32
+# reference (upcast_reference) with pass / pass_precision / fail labels, the same
+# tolerance as check_eager_numerics; eager only when a kernel cannot run in fp32.
+# run_numerics_gate dispatches here for graphs that launch rewritten user kernels;
+# every other graph keeps upstream's gate.
+# ---------------------------------------------------------------------------
+def _ut_reference_lookup(reference: Any, baseline_spec: Any):
+    """``lookup(index, dtype)``: the reference leaf for output ``index`` of
+    ``dtype``, from ``reference`` (a tree, or a callable taking the reference
+    dtype, called at most once per dtype), or ``None``."""
+    import torch
+    from torch.utils._pytree import tree_flatten
+
+    from numerics import reference_dtype
+
+    cache: dict[Any, list[Any] | None] = {}
+
+    def leaves(target: Any) -> list[Any] | None:
+        if target not in cache:
+            tree = reference(target) if callable(reference) else reference
+            flat, spec = tree_flatten(tree) if tree is not None else (None, None)
+            cache[target] = flat if spec == baseline_spec else None
+        return cache[target]
+
+    def lookup(index: int, dtype: Any) -> Any | None:
+        if reference is None:
+            return None
+        target = reference_dtype(dtype)
+        flat = leaves(target)
+        if flat is None and target == torch.float64 and callable(reference):
+            # No float64 run (e.g. user Triton kernels have no float64 MMA):
+            # the float32 run still removes the graph's low-precision casts.
+            flat = leaves(torch.float32)
+        ref = flat[index] if flat is not None else None
+        return ref if isinstance(ref, torch.Tensor) else None
+
+    return lookup
+
+
+def _ut_leaf_check(skip_leaves: set[int] | frozenset[int], lookup: Any):
+    """Per-leaf rule for :func:`numerics.anchored_gate` (candidate = compiled)."""
+    import torch
+
+    from numerics import judge_float_leaf
+
+    def fail(detail: str, fields: dict[str, Any] | None = None, ratio=math.inf):
+        return {**(fields or {}), "pass": False, "detail": detail}, ratio
+
+    def check(index: int, got: Any, expected: Any, _ref: Any):
+        if isinstance(expected, torch.Tensor) != isinstance(got, torch.Tensor):
+            return fail("tensor/non-tensor mismatch")
+        if not isinstance(expected, torch.Tensor):
+            both_nan = (
+                isinstance(expected, float)
+                and isinstance(got, float)
+                and math.isnan(expected)
+                and math.isnan(got)
+            )
+            if expected != got and not both_nan:
+                return fail(f"{got!r} != {expected!r}")
+            return {"pass": True}, None
+        if expected.shape != got.shape:
+            return fail(f"shape {list(got.shape)} != {list(expected.shape)}")
+        if expected.dtype != got.dtype:
+            return fail(f"dtype {got.dtype} != {expected.dtype}")
+        if index in skip_leaves:
+            return {"skip": "stochastic"}, None
+        if not (expected.is_floating_point() or expected.is_complex()):
+            if not torch.equal(expected, got):
+                return fail(f"{expected.dtype} values differ")
+            return {"pass": True}, None
+        def reference() -> Any | None:
+            ref = lookup(index, expected.dtype)
+            # A same-precision fallback run identical to eager (nothing was
+            # upcast) carries no information: judge against eager alone.
+            if ref is not None and ref.dtype == expected.dtype and torch.equal(ref, expected):
+                return None
+            return ref
+
+        record = judge_float_leaf(expected, got, reference)
+        if record["label"] != "fail":
+            return {**record, "pass": True}, None
+        return fail(
+            f"{record.get('detail', 'outside tolerance')} vs {record['reference']} "
+            f"(max_ratio={record['max_ratio']:.3g}) shape={list(expected.shape)} "
+            f"dtype={expected.dtype}",
+            record,
+            record["max_ratio"],
+        )
+
+    return check
+
+
+def _ut_reference_kind(per_output: list[dict[str, Any]]) -> str:
+    """``"eager"`` when an output that missed eager had no reference to judge
+    it against, ``"none"`` when no output needed one, else the reference runs
+    used (``"fp32"``, ``"fp64"`` or ``"fp32+fp64"``)."""
+    if any(e.get("needs_reference") for e in per_output):
+        return "eager"
+    kinds = sorted({e["reference"] for e in per_output if e.get("reference") not in (None, "eager")})
+    return "+".join(kinds) or "none"
+
+
+def _ut_output_records(
+    reference: Any | None,
+    baseline: Any,
+    candidate: Any,
+    *,
+    skip_leaves: set[int] | frozenset[int] = frozenset(),
+) -> dict[str, Any]:
+    """Per-leaf records for :func:`_ut_compare_outputs`, in the oracle gate's format.
+
+    Returns :func:`numerics.anchored_gate`'s dict (``pass``, ``per_output``,
+    ``worst_output_idx``, ``ref_precision``) plus ``reference``
+    (:func:`_ut_reference_kind`). Float records carry
+    :func:`numerics.judge_float_leaf`'s fields (``label``, ``reference``,
+    ``max_ratio``, RMSEs); failing records also a ``detail`` message. A
+    structure mismatch has no per-leaf records and a top-level ``detail``.
+    """
+    from torch.utils._pytree import tree_flatten
+
+    from numerics import anchored_gate
+
+    baseline_leaves, baseline_spec = tree_flatten(baseline)
+    candidate_leaves, candidate_spec = tree_flatten(candidate)
+    if candidate_spec != baseline_spec:
+        return {
+            "pass": False,
+            "per_output": [],
+            "worst_output_idx": None,
+            "ref_precision": "none",
+            "reference": "none",
+            "detail": f"output structure differs: {str(candidate_spec)[:500]}",
+        }
+    records = anchored_gate(
+        candidate_leaves,
+        baseline_leaves,
+        [None] * len(baseline_leaves),
+        frozenset(),
+        leaf_check=_ut_leaf_check(
+            skip_leaves, _ut_reference_lookup(reference, baseline_spec)
+        ),
+        ref_precision="eager",
+    )
+    records["reference"] = records["ref_precision"] = _ut_reference_kind(
+        records["per_output"]
+    )
+    return records
+
+
+
+
+
+
+def _ut_compare_outputs(
+    reference: Any | None,
+    baseline: Any,
+    candidate: Any,
+    *,
+    skip_leaves: set[int] | frozenset[int] = frozenset(),
+) -> tuple[bool, list[str]]:
+    """Compare nested outputs with the repro checker's rule.
+
+    ``baseline`` is the eager run and ``candidate`` the compiled run. Float
+    leaves pass unless :func:`numerics.judge_float_leaf` labels them
+    ``fail`` (``pass_precision`` passes). ``reference`` is the upcast eager
+    run: a tree, ``None`` (eager only), or a callable taking the reference
+    dtype (``numerics.reference_dtype``) and returning that run or ``None``.
+    Non-float leaves must equal eager exactly. Structure, shape and dtype must
+    match eager. Leaf indices in ``skip_leaves`` are only checked for shape
+    and dtype.
+
+    Returns ``(matches, details)`` where ``details`` is bounded to a few
+    messages so failure records stay small for large graphs.
+    """
+    records = _ut_output_records(
+        reference, baseline, candidate, skip_leaves=skip_leaves
+    )
+    return records["pass"], _details(records)
+
+
+def _ut_validate_numerics(
+    eager_fn: Any,
+    compiled_fn: Any,
+    make_inputs: Any,
+    *,
+    label: str = "compiled",
+    seed: int = FULL_GRAPH_NUMERICS_SEED,
+    skip_output_leaves: set[int] | frozenset[int] = frozenset(),
+    info: dict[str, Any] | None = None,
+) -> tuple[Any, str]:
+    """Compare the outputs of one seeded eager/compiled sample.
+
+    Every run (eager, compiled, upcast references, eager rerun) gets fresh
+    inputs from ``make_inputs`` under ``seed``. Outputs are judged with
+    :func:`_ut_compare_outputs`; the float32 / float64 reference runs happen only
+    when an output misses eager. On mismatch, eager is rerun to distinguish
+    eager nondeterminism from a stable compiled mismatch. ``skip_output_leaves``
+    indexes the flattened outputs, e.g. from RNG detection.
+
+    Returns ``(eager_output, reference)`` where ``reference`` is
+    :func:`_ut_reference_kind`'s. ``info`` gets ``label``, the worst
+    float-output label of a passing sample (``pass`` or ``pass_precision``),
+    and ``ref_num_stages`` = 1 when a replayed user-Triton kernel ran the
+    upcast reference with one pipeline stage (its captured configs did not
+    fit in shared memory at the reference precision).
+    """
+    import functools
+
+    eager = _run_seeded(eager_fn, make_inputs, seed)
+    skip = frozenset(skip_output_leaves)
+
+    from user_triton import SINGLE_STAGE_RETRIES
+
+    @functools.cache
+    def reference(target: Any) -> Any | None:
+        retries = len(SINGLE_STAGE_RETRIES)
+        ref = upcast_reference(eager_fn, make_inputs, seed, target)
+        if info is not None and len(SINGLE_STAGE_RETRIES) > retries:
+            info["ref_num_stages"] = 1
+        return ref
+
+    compiled = _run_seeded(compiled_fn, make_inputs, seed)
+    records = _ut_output_records(reference, eager, compiled, skip_leaves=skip)
+    reference_kind = records["reference"]
+    if info is not None and records["pass"]:
+        info["label"] = (
+            "pass_precision"
+            if any(e.get("label") == "pass_precision" for e in records["per_output"])
+            else "pass"
+        )
+    if not records["pass"]:
+        eager_repeat = _run_seeded(eager_fn, make_inputs, seed)
+        eager_stable, _ = _ut_compare_outputs(
+            reference, eager, eager_repeat, skip_leaves=skip
+        )
+        classification = (
+            "stable_eager_vs_compiled_mismatch"
+            if eager_stable
+            else "eager_self_instability"
+        )
+        details = _details(records)
+        raise FullGraphNumericsError(
+            f"{label} output mismatch (seed={seed}, reference "
+            f"{reference_kind}, {classification}): {'; '.join(details)}",
+            classification=classification,
+            seed_record={
+                "seed": seed,
+                "pass": False,
+                "reference": reference_kind,
+                "failure_classification": classification,
+                "eager_self_check": {"pass": eager_stable},
+                "diagnostics": details,
+                "worst_output_idx": records["worst_output_idx"],
+                "per_output": _failing_records(records),
+            },
+        )
+    return eager, reference_kind
+
+
+def _ut_run_numerics_gate(
+    eager_fn: Any,
+    compiled_fn: Any,
+    make_inputs: Any,
+    *,
+    label: str,
+    variant: str,
+    seeds: int,
+    non_semantic_output_leaves: set[int] | frozenset[int] = frozenset(),
+) -> tuple[dict[str, Any], Any]:
+    """Validate ``compiled_fn`` against eager (:func:`_ut_compare_outputs`) for seeds ``0..seeds-1``.
+
+    ``make_inputs`` is called, after seeding the global RNG, for every run.
+    Every seed runs even after a failure so the summary always holds one
+    record per seed. Returns ``(summary, first_eager_output)``; on failure
+    raises the first ``FullGraphNumericsError`` with ``numerics`` and
+    ``failed_variant`` attached.
+
+    ``reference`` in the summary records which reference runs were used
+    (:func:`_ut_reference_kind`; ``eager`` when an output needed the upcast
+    reference and that run failed, so it was judged against eager alone) and
+    ``label`` the worst of ``pass`` / ``pass_precision`` / ``fail``. Graphs
+    with user-defined Triton kernels get the same rule: the kernels run in
+    the float32 reference too. Status is ``unanchored_user_kernel`` rather
+    than ``fail`` only when such a graph has no usable reference at all: no
+    upcast run, and eager does not reproduce itself.
+
+    Status is ``numerics_unavailable`` rather than ``pass`` when RNG-dependent
+    output leaves are not listed in ``non_semantic_output_leaves`` (an
+    explicit output contract) or RNG detection failed.
+    """
+    records: list[dict[str, Any]] = []
+    first_error: FullGraphNumericsError | None = None
+    first_eager_out = None
+    rng_leaves = rng_dependent_output_leaves(eager_fn, make_inputs)
+    reference_kinds: set[str] = set()
+    labels: list[str] = []
+    ref_num_stages = None
+    for seed in range(seeds):
+        info: dict[str, Any] = {}
+        try:
+            eager_out, reference_kind = _ut_validate_numerics(
+                eager_fn,
+                compiled_fn,
+                make_inputs,
+                label=label,
+                seed=seed,
+                skip_output_leaves=rng_leaves or frozenset(),
+                info=info,
+            )
+        except FullGraphNumericsError as exc:
+            ref_num_stages = ref_num_stages or info.get("ref_num_stages")
+            records.append(exc.seed_record)
+            reference_kinds.add(exc.seed_record["reference"])
+            first_error = first_error or exc
+            continue
+        ref_num_stages = ref_num_stages or info.get("ref_num_stages")
+        labels.append(info["label"])
+        reference_kinds.add(reference_kind)
+        if first_eager_out is None:
+            first_eager_out = eager_out
+        del eager_out
+        records.append(
+            {
+                "seed": seed,
+                "pass": True,
+                "reference": reference_kind,
+                "failure_classification": None,
+                "eager_self_check": None,
+                "diagnostics": [],
+                "worst_output_idx": None,
+                "per_output": [],
+            }
+        )
+    skipped = sorted(rng_leaves or ())
+    unjustified = [leaf for leaf in skipped if leaf not in non_semantic_output_leaves]
+    from user_triton import launches_user_triton
+
+    unanchored = (
+        first_error is not None
+        and launches_user_triton(eager_fn)
+        and all(
+            r["reference"] == "eager" and not r["eager_self_check"]["pass"]
+            for r in records
+            if not r["pass"]
+        )
+    )
+    if unanchored:
+        status = "unanchored_user_kernel"
+        if first_eager_out is None:
+            first_eager_out = _run_seeded(eager_fn, make_inputs, 0)
+    elif first_error:
+        status = "fail"
+    elif unjustified or rng_leaves is None:
+        status = "numerics_unavailable"
+    else:
+        status = "pass"
+    summary = {
+        "status": status,
+        "seeds": records,
+        "method": "numerics.judge_float_leaf",
+        "tolerance": "numerics.precision_tolerance",
+        "reference": (
+            next(iter(reference_kinds)) if len(reference_kinds) == 1 else "mixed"
+        ),
+        "reference_available": "eager" not in reference_kinds,
+        "label": (
+            "fail"
+            if first_error is not None
+            else "pass_precision" if "pass_precision" in labels else "pass"
+        ),
+        **({"ref_num_stages": ref_num_stages} if ref_num_stages else {}),
+        "rng_detection_ok": rng_leaves is not None,
+        "skipped_rng_output_leaves": skipped,
+        "unjustified_skipped_output_leaves": unjustified,
+    }
+    if unanchored:
+        summary["label"] = None
+        return summary, first_eager_out
     if first_error is not None:
         first_error.numerics = summary
         first_error.failed_variant = variant
@@ -880,6 +1311,15 @@ _DTYPE_SHORT_NAMES = {
     "f8e5m2": "float8_e5m2",
     "f8e5m2fnuz": "float8_e5m2fnuz",
     "f8e8m0fnu": "float8_e8m0fnu",
+    # the rest of torch's dtype_abbrs (fp4, complex32, bits types)
+    "f4e2m1fnx2": "float4_e2m1fn_x2",
+    "c32": "complex32",
+    "bc32": "bcomplex32",
+    "b1x8": "bits1x8",
+    "b2x4": "bits2x4",
+    "b4x2": "bits4x2",
+    "b8x1": "bits8",
+    "b16x1": "bits16",
 }
 
 
@@ -1293,6 +1733,154 @@ def placeholder_info_from_gm(gm: Any) -> dict[str, dict]:
     return placeholder_info
 
 
+# Bound for an int64 input that any value is safe for; values over the whole
+# range keep every bit field of a hashed id uniform.
+_ANY_INDEX = 2**62
+
+
+def _masked_to_index_range(node: Any, passthrough_ops: set) -> bool:
+    """True when every use of an integer input reaches indexing only through
+    a non-negative constant mask (``bitwise_and``) that fits the indexed dim.
+
+    ``x & m`` lies in [0, m] for every int64 ``x``, negative or not, so such
+    an input (e.g. a hashed id split into bit fields that each index a table)
+    is safe for any value. Before the mask only constant shifts and offsets
+    are followed (comparisons and graph outputs are harmless uses); after it
+    only value-preserving ops, ``cat`` (paired with the ``select`` that reads
+    the value's slice back) and index consumers.
+    Any other use, or a path not fully explored, gives False.
+    """
+    import torch
+
+    aten = torch.ops.aten
+    pre_mask_ops = {
+        aten.add.Tensor,
+        aten.sub.Tensor,
+        aten.__rshift__.Scalar,
+        aten.bitwise_right_shift.Tensor_Scalar,
+    }
+    masks = {aten.bitwise_and.Scalar, aten.__and__.Scalar}
+    # A comparison yields booleans whatever the input's range.
+    comparisons = {
+        aten.eq.Scalar, aten.ne.Scalar, aten.lt.Scalar,
+        aten.le.Scalar, aten.gt.Scalar, aten.ge.Scalar,
+    }
+    value_ops = passthrough_ops - {aten.where.self, aten._to_copy.default}
+
+    def dim_size(value, dim):
+        if not isinstance(value, torch.Tensor) or not -value.dim() <= dim < value.dim():
+            return None
+        size = value.shape[dim]
+        return int(size) if isinstance(size, int) else None
+
+    def cat_slot(cat, n):
+        tensors = cat.args[0]
+        dim = cat.args[1] if len(cat.args) > 1 else cat.kwargs.get("dim", 0)
+        if not isinstance(dim, int) or sum(t is n for t in tensors) != 1:
+            return None
+        start = 0
+        for t in tensors:
+            size = dim_size(getattr(t, "meta", {}).get("val"), dim)
+            if size is None:
+                return None
+            if t is n:
+                return dim, start, start + size
+            start += size
+        return None
+
+    def index_fits(user, n, high):
+        """n (values in [0, high]) is an index operand of user that fits."""
+        if user.target == aten.embedding.default:
+            return (
+                len(user.args) > 1 and user.args[1] is n
+                and user.args[0] is not n
+                and (dim_size(user.args[0].meta.get("val"), 0) or 0) > high
+            )
+        if user.target in (aten.index.Tensor, aten._unsafe_index.Tensor):
+            indices = user.args[1] if len(user.args) > 1 else None
+            if user.args[0] is n or not isinstance(indices, (list, tuple)):
+                return False
+            # A bool/uint8 mask index spans several dims, so list positions
+            # no longer map to dims.
+            if any(
+                index is not None
+                and getattr(getattr(index, "meta", {}).get("val"), "dtype", None)
+                in (torch.bool, torch.uint8)
+                for index in indices
+            ):
+                return False
+            value = user.args[0].meta.get("val")
+            return all(
+                (dim_size(value, dim) or 0) > high
+                for dim, index in enumerate(indices)
+                if index is n
+            ) and sum(index is n for index in indices) > 0
+        return False
+
+    budget = [256]
+    indexed = [False]
+
+    def after_mask(n, high, slot=None) -> bool:
+        budget[0] -= 1
+        if budget[0] < 0:
+            return False
+        for user in n.users:
+            if user.op == "output":
+                continue
+            if user.op != "call_function":
+                return False
+            target = user.target
+            if slot is not None and target == aten.select.int and len(user.args) > 2:
+                dim, index = user.args[1], user.args[2]
+                size = dim_size(n.meta.get("val"), slot[0])
+                if not isinstance(dim, int) or not isinstance(index, int) or size is None:
+                    return False
+                value = n.meta["val"]
+                if dim % value.dim() == slot[0] % value.dim():
+                    if not slot[1] <= index % size < slot[2]:
+                        continue  # reads another input's slice
+            if target in value_ops and user.args and user.args[0] is n:
+                if not after_mask(user, high):
+                    return False
+            elif target == aten.cat.default:
+                slot_of_n = cat_slot(user, n)
+                if slot_of_n is None or not after_mask(user, high, slot_of_n):
+                    return False
+            elif index_fits(user, n, high):
+                indexed[0] = True
+            else:
+                return False
+        return True
+
+    def before_mask(n) -> bool:
+        budget[0] -= 1
+        if budget[0] < 0:
+            return False
+        for user in n.users:
+            if user.op == "output":
+                continue
+            if user.op != "call_function" or not user.args or user.args[0] is not n:
+                return False
+            if user.target in comparisons:
+                continue
+            other = user.args[1] if len(user.args) > 1 else None
+            target = user.target
+            if target in masks and type(other) is int and other >= 0:
+                if not after_mask(user, other):
+                    return False
+            elif target in pre_mask_ops and type(other) is int:
+                if not before_mask(user):
+                    return False
+            elif target in value_ops:
+                if not before_mask(user):
+                    return False
+            else:
+                return False
+        return True
+
+    return before_mask(node) and indexed[0]
+
+
 def infer_index_bounds_from_gm(
     gm: Any, placeholder_info: dict[str, dict], **kwargs
 ) -> dict[str, int]:
@@ -1325,6 +1913,13 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.scatter.src: (0, 1),
         torch.ops.aten.scatter.value: (0, 1),
         torch.ops.aten.scatter_add.default: (0, 1),
+        torch.ops.aten.scatter.reduce: (0, 1),
+        torch.ops.aten.scatter.value_reduce: (0, 1),
+        torch.ops.aten.scatter_reduce.two: (0, 1),
+        torch.ops.aten.index_add.default: (0, 1),
+        torch.ops.aten.index_copy.default: (0, 1),
+        torch.ops.aten.index_fill.int_Scalar: (0, 1),
+        torch.ops.aten.index_fill.int_Tensor: (0, 1),
         torch.ops.aten.gather.default: (0, 1),
 
         torch.ops.aten.index_select.default: (0, 1),
@@ -1336,6 +1931,13 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.scatter.src: 2,
         torch.ops.aten.scatter.value: 2,
         torch.ops.aten.scatter_add.default: 2,
+        torch.ops.aten.scatter.reduce: 2,
+        torch.ops.aten.scatter.value_reduce: 2,
+        torch.ops.aten.scatter_reduce.two: 2,
+        torch.ops.aten.index_add.default: 2,
+        torch.ops.aten.index_copy.default: 2,
+        torch.ops.aten.index_fill.int_Scalar: 2,
+        torch.ops.aten.index_fill.int_Tensor: 2,
         torch.ops.aten.gather.default: 2,
         torch.ops.aten.index_select.default: 2,
         torch.ops.aten.embedding.default: 1,
@@ -1372,6 +1974,8 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.split.Tensor,
         torch.ops.aten.split_with_sizes.default,
         operator.getitem,
+        # An index cast to another integer dtype keeps its values.
+        torch.ops.aten._to_copy.default,
     }
 
     bounds = {}
@@ -1623,10 +2227,27 @@ def _infer_index_bounds_from_gm(
                                         _found(val.shape[0], chain)
                                         continue
 
+                        if (target == torch.ops.aten.embedding_dense_backward.default
+                                and len(user.args) > 2 and user.args[1] is n
+                                and isinstance(user.args[2], int)):
+                            _found(int(user.args[2]), chain)
+                            continue
+
+                        # The masked variants take (self, mask, indices, ...).
+                        indices_pos = (
+                            2 if target in (
+                                torch.ops.aten._unsafe_masked_index.default,
+                                torch.ops.aten._unsafe_masked_index_put_accumulate.default,
+                            ) else 1
+                        )
                         if (target in (torch.ops.aten.index.Tensor,
                                        torch.ops.aten.index_put.default,
-                                       torch.ops.aten.index_put_.default)
-                                and len(user.args) >= 2):
+                                       torch.ops.aten.index_put_.default,
+                                       torch.ops.aten._unsafe_index.Tensor,
+                                       torch.ops.aten._unsafe_index_put.default,
+                                       torch.ops.aten._unsafe_masked_index.default,
+                                       torch.ops.aten._unsafe_masked_index_put_accumulate.default)
+                                and len(user.args) > indices_pos):
                             # indices list position maps to DIM, INCLUDING
                             # None slots (index_put([None, None, i, j]):
                             # i indexes dim 2, j dim 3 — Yitu: bounding j
@@ -1634,7 +2255,7 @@ def _infer_index_bounds_from_gm(
                             # index_put_ (in-place) shares the schema; both
                             # take (self, indices_list, values, ...).
                             target_shape = _node_shape(user.args[0])
-                            indices = user.args[1]
+                            indices = user.args[indices_pos]
                             if target_shape and isinstance(indices, (list, tuple)):
                                 for dim, index_node in enumerate(indices):
                                     if index_node is n and dim < len(target_shape):
@@ -1660,6 +2281,13 @@ def _infer_index_bounds_from_gm(
                                     else:
                                         _found(target_shape[0], chain)
 
+                        if (target == torch.ops.aten._to_copy.default
+                                and isinstance(user.kwargs.get("dtype"), torch.dtype)
+                                and user.kwargs["dtype"].is_floating_point
+                                and user.kwargs["dtype"].itemsize < 4):
+                            # fp16/bf16 round large ints up (4099 -> 4100 in
+                            # fp16), so a value below the bound can land on it.
+                            continue
                         if target in passthrough_ops or target in _VALUE_PRESERVING:
                             next_frontier.append((user, chain))
                         elif target in _INT_ARITH:
@@ -1696,6 +2324,9 @@ def _infer_index_bounds_from_gm(
             return min(found), (exprs[0] if len(exprs) == 1
                                 else f"Min({', '.join(exprs)})")
 
+        if dtype == "torch.int64" and _masked_to_index_range(node, passthrough_ops):
+            bounds[name] = _ANY_INDEX
+            continue
         bound, bound_expr = _find_bound(node)
         if bound_expr is not None and exprs_out is not None:
             exprs_out[name] = bound_expr
@@ -2478,7 +3109,9 @@ def write_full_graph_metadata(
     )
     source_attrs = (gm.meta or {}).get("better_benchmark_source_tensor_attrs")
     if source_attrs is not None:
-        payload["tensor_attrs"] = {name: _tensor_spec_from_value(name, value, include_exact=True)
+        # A fake ingest records a recreated attribute by its spec (constant generator), not by fake data.
+        payload["tensor_attrs"] = {name: dict(value) if isinstance(value, dict)
+                                   else _tensor_spec_from_value(name, value, include_exact=True)
                                    for name, value in source_attrs.items()}
     if source_input_specs is not None:
         payload = _reconcile_source_symbols(payload, source_input_specs, gm)
@@ -3504,7 +4137,11 @@ def _flatten_printed_graph_classes(classes):
 
 
 def load_graph_class_from_source(
-    content: str, path: str | Path, *, custom_ops: frozenset[str] = frozenset(),
+    content: str,
+    path: str | Path,
+    *,
+    custom_ops: frozenset[str] = frozenset(),
+    user_triton: Any = None,
 ):
     tree = ast.parse(content, filename=str(path))
     graph_classes = [node for node in tree.body if isinstance(node, ast.ClassDef)
@@ -3515,16 +4152,18 @@ def load_graph_class_from_source(
         tree = ast.parse(content, filename=str(path))
         graph_classes = tree.body
     if len(graph_classes) <= 1:
-        return _load_graph_class_from_source(content, path, custom_ops=custom_ops)
+        return _load_graph_class_from_source(content, path, custom_ops=custom_ops, user_triton=user_triton)
     root = _root_graph_class(tree)
     children = {}
     for node in graph_classes:
         if node is root:
             continue
         children[node.name] = _load_graph_class_from_source(
-            ast.get_source_segment(content, node), path, custom_ops=custom_ops, child_classes=children)
+            ast.get_source_segment(content, node), path, custom_ops=custom_ops, child_classes=children,
+            user_triton=user_triton)
     return _load_graph_class_from_source(
-        ast.get_source_segment(content, root), path, custom_ops=custom_ops, child_classes=children)
+        ast.get_source_segment(content, root), path, custom_ops=custom_ops, child_classes=children,
+        user_triton=user_triton)
 
 
 def _strip_graph_type_annotations(member, path):
@@ -3552,6 +4191,7 @@ def _strip_graph_type_annotations(member, path):
 
 def _load_graph_class_from_source(
     content: str, path: str | Path, *, custom_ops: frozenset[str], child_classes=None,
+    user_triton: Any = None,
 ):
     import builtins
     import inspect
@@ -3572,6 +4212,15 @@ def _load_graph_class_from_source(
             f"{path} must define exactly one torch.nn.Module graph class"
         )
     graph_class = graph_classes[0]
+    # With a resolved bundle (user_triton.ResolvedBundle) covering every
+    # user-Triton HOP call, those calls launch the resolved kernels instead;
+    # otherwise they stay, and full_graph_calls_user_triton refuses the graph.
+    user_triton_launcher = None
+    if user_triton is not None:
+        from user_triton import LAUNCHER_NAME, make_launcher, rewrite_hop_calls
+
+        if rewrite_hop_calls(graph_class, user_triton):
+            user_triton_launcher = make_launcher(user_triton)
     if (
         len(graph_class.bases) != 1
         or ast.unparse(graph_class.bases[0]) not in {"Module", "torch.nn.Module"}
@@ -3650,6 +4299,8 @@ def _load_graph_class_from_source(
         "tensor",
         "torch.nn.Parameter",
     } | symbolic_calls | scalar_builtins.keys() | tensor_constructors
+    if user_triton_launcher is not None:
+        allowed_calls.add(LAUNCHER_NAME)
     allowed_operator_namespaces = BUILTIN_OP_NAMESPACES | COLLECTIVE_OP_NAMESPACES | {
         "aten",
         "fbgemm",
@@ -3658,9 +4309,19 @@ def _load_graph_class_from_source(
         "prims",
     }
     registered_ops = set()
+    # Operators such as aten::__rshift__ have dunder names; only these are
+    # exempt from the dunder-attribute check, only as torch.ops.<ns>.<op>, and
+    # only when that resolves to the operator (not a namespace object method).
+    dunder_operators = set()
     for op in torch._C._dispatch_get_all_op_names():
         namespace, _, operator = op.partition("::")
         if namespace in allowed_operator_namespaces:
+            packet_name = operator.split(".")[0]
+            if packet_name.startswith("__") and isinstance(
+                getattr(getattr(torch.ops, namespace), packet_name, None),
+                torch._ops.OpOverloadPacket,
+            ):
+                dunder_operators.add(f"torch.ops.{namespace}.{packet_name}")
             continue
         name = f"torch.ops.{namespace}.{operator}"
         registered_ops.add(name)
@@ -3674,7 +4335,6 @@ def _load_graph_class_from_source(
         return (
             4 <= len(parts) <= 5
             and parts[:2] == ["torch", "ops"]
-            and not (parts[2] == "higher_order" and parts[3].startswith("triton_kernel_wrapper"))
             and (parts[2] in allowed_operator_namespaces or ".".join(parts) in custom_ops)
         )
 
@@ -3733,6 +4393,8 @@ def _load_graph_class_from_source(
         ast.Yield,
         ast.YieldFrom,
     )
+    # Device types the graph's __init__ may first use (see the warm-up below).
+    device_types = {"cpu"}
     for member in graph_class.body:
         if isinstance(member, ast.Expr) and isinstance(member.value, ast.Constant):
             continue
@@ -3769,6 +4431,53 @@ def _load_graph_class_from_source(
             for parent in ast.walk(member)
             for child in ast.iter_child_nodes(parent)
         }
+        # fx_graph_runnable writes buffers whose values were not saved as
+        # self.register_buffer(name, torch.randint(...)) or torch.randn(...)
+        # (size and dtype only), with .to("<device>") for non-CPU buffers;
+        # allow exactly that form.
+        buffer_factory_nodes: set[ast.AST] = set()
+        for node in ast.walk(member):
+            if not (
+                member.name == "__init__"
+                and isinstance(node, ast.Call)
+                and ast.unparse(node.func) == "self.register_buffer"
+                and len(node.args) == 2
+            ):
+                continue
+            value = node.args[1]
+            to_device = None
+            if (
+                isinstance(value, ast.Call)
+                and isinstance(value.func, ast.Attribute)
+                and value.func.attr == "to"
+                and len(value.args) == 1
+                and not value.keywords
+                and isinstance(value.args[0], ast.Constant)
+                and isinstance(value.args[0].value, str)
+            ):
+                to_device = value
+                value = value.func.value
+            if not (
+                isinstance(value, ast.Call)
+                and ast.unparse(value.func) in {"torch.randint", "torch.randn"}
+                and "torch" not in local_names
+                and not any(isinstance(arg, ast.Starred) for arg in value.args)
+                and all(keyword.arg in {"size", "dtype"} for keyword in value.keywords)
+            ):
+                continue
+            buffer_factory_nodes.update((value, value.func))
+            if to_device is not None:
+                try:
+                    device_type = torch.device(to_device.args[0].value).type
+                except RuntimeError as e:
+                    raise ValueError(f"{path} graph buffer names an invalid device") from e
+                if device_type not in {"cpu", "cuda"}:
+                    raise ValueError(
+                        f"{path} graph buffer names unsupported device type "
+                        f"{device_type!r}"
+                    )
+                buffer_factory_nodes.update((to_device, to_device.func))
+                device_types.add(device_type)
         for node in ast.walk(member):
             if node is not member and isinstance(node, forbidden_nodes):
                 raise ValueError(
@@ -3791,6 +4500,7 @@ def _load_graph_class_from_source(
                 and node.id not in local_names
                 and node.id
                 not in {"device", "inf", "nan", "super", "tensor", "torch"} | scalar_builtins.keys() | module_types.keys()
+                and not (user_triton_launcher is not None and node.id == LAUNCHER_NAME)
             ):
                 raise ValueError(
                     f"{path} graph method references unsupported global {node.id!r}"
@@ -3799,11 +4509,15 @@ def _load_graph_class_from_source(
                 isinstance(node, ast.Attribute)
                 and node.attr.startswith("__")
                 and ast.unparse(node) != "super().__init__"
+                and not (
+                    ast.unparse(node) in dunder_operators
+                    and "torch" not in local_names
+                )
             ):
                 raise ValueError(
                     f"{path} graph method references unsafe attribute {node.attr!r}"
                 )
-            if isinstance(node, ast.Attribute):
+            if isinstance(node, ast.Attribute) and node not in buffer_factory_nodes:
                 attribute_name = ast.unparse(node)
                 constructor_to = member.name == "__init__" and is_constructor_to(node)
                 parts = attribute_name.split(".")
@@ -3883,7 +4597,11 @@ def _load_graph_class_from_source(
                     or torch_name
                     in {"torch.ops", "torch.sym_float", "torch.sym_not", "torch.sym_sum", qconfig_factory}
                     and not is_call_target
-                ) and not (is_operator_call or is_operator_argument):
+                ) and not (
+                    is_operator_call
+                    or is_operator_argument
+                    or outermost in buffer_factory_nodes
+                ):
                     raise ValueError(
                         f"{path} graph method references unsupported torch value "
                         f"{torch_name!r}"
@@ -3946,7 +4664,11 @@ def _load_graph_class_from_source(
                     member.name == "__init__" and call_name in module_constructors
                     or member.name == "forward" and call_name in submodule_calls
                 )
-                if call_name not in allowed_calls and not is_operator(call_parts) and not constructor_to_call and not module_call and not qconfig_call:
+                if (
+                    call_name not in allowed_calls
+                    and not is_operator(call_parts)
+                    and node not in buffer_factory_nodes
+                ) and not constructor_to_call and not module_call and not qconfig_call:
                     raise ValueError(
                         f"{path} graph method contains unsupported call {call_name!r}"
                     )
@@ -3976,6 +4698,8 @@ def _load_graph_class_from_source(
             return module_type(*args, **kwargs)
 
     exec_globals["_native_module_on_device"] = native_module_on_device
+    if user_triton_launcher is not None:
+        exec_globals[LAUNCHER_NAME] = user_triton_launcher
     class NativeModuleDeviceConstructors(ast.NodeTransformer):
         """Construct on the target device without swapping fake module parameters."""
 
@@ -4005,6 +4729,26 @@ def _load_graph_class_from_source(
     class_module = ast.fix_missing_locations(
         ast.Module(body=[graph_class], type_ignores=[])
     )
+    # The first torch.tensor call on a device type imports modules (torch's
+    # storage types, CUDA's lazy init), which the restricted builtins below
+    # cannot do; graph __init__s may create buffers on any device they name.
+    # Only __init__ runs at load: warming up a device forward() merely names
+    # would initialize CUDA on CPU-only hosts and in parents that later fork.
+    device_types |= {
+        keyword.value.value
+        for member in graph_class.body
+        if isinstance(member, ast.FunctionDef) and member.name == "__init__"
+        for node in ast.walk(member)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "device"
+        for keyword in node.keywords
+        if keyword.arg == "type" and isinstance(keyword.value, ast.Constant)
+    }
+    for device_type in sorted(device_types):
+        try:
+            torch.tensor(0, device=device_type)
+        except (AssertionError, RuntimeError):
+            # No such device here; __init__ fails on it either way.
+            pass
     exec(compile(class_module, str(path), "exec"), exec_globals)
     return exec_globals[graph_class.name]
 
@@ -4041,7 +4785,14 @@ def load_full_graph_definition(
             raise ValueError("invalid replay dependency operator name")
         custom_ops.add(name)
         custom_ops.add(".".join(name.split(".")[:4]))
-    graph_cls = load_graph_class_from_source(content, path, custom_ops=frozenset(custom_ops))
+    from user_triton import resolve_bundle
+
+    graph_cls = load_graph_class_from_source(
+        content,
+        path,
+        custom_ops=frozenset(custom_ops),
+        user_triton=resolve_bundle(sidecar, scope=str(path.resolve())),
+    )
 
     input_specs = sidecar.get("inputs") or annotation_inputs
     symbols = sidecar.get("symbols")
@@ -4942,11 +5693,33 @@ def instantiate_full_graph(
     return instance
 
 
+def _user_triton_replay_error(definition: FullGraphDefinition) -> UserTritonKernelReplayError:
+    from user_triton import BUNDLE_KEY, RESOLVER_ENV
+
+    unresolved = ""
+    if (definition.metadata or {}).get("sidecar", {}).get(BUNDLE_KEY):
+        unresolved = (
+            f" (its kernel bundle did not resolve here: {RESOLVER_ENV} is "
+            "unset or a kernel changed since capture)"
+        )
+    return UserTritonKernelReplayError(
+        f"{definition.path} launches user-defined Triton kernels by "
+        "kernel_side_table index, which only the capturing process can "
+        f"resolve; replaying it here would fail or run other kernels{unresolved}"
+    )
+
+
 def load_full_graph(
     graph_path_or_definition: str | Path | FullGraphDefinition,
     *,
     default_device: str = "cuda",
+    allow_user_triton: bool = False,
 ):
+    """Instantiate a saved full graph with inputs built from its specs.
+
+    A graph that launches user-defined Triton kernels is refused unless
+    ``allow_user_triton`` is set; set it only to trace the graph in fake mode,
+    which never resolves the kernels."""
     definition = (
         graph_path_or_definition
         if isinstance(graph_path_or_definition, FullGraphDefinition)
@@ -4954,6 +5727,8 @@ def load_full_graph(
     )
     if not definition.input_specs and not definition.forward_takes_no_inputs:
         raise RuntimeError(f"{definition.path} has no parseable forward inputs")
+    if not allow_user_triton and full_graph_calls_user_triton(definition):
+        raise _user_triton_replay_error(definition)
     instance = instantiate_full_graph(definition, default_device=default_device)
     inputs = make_inputs_from_full_graph_specs(
         definition.input_specs,
@@ -5012,6 +5787,12 @@ def prepare_full_graph_execution(
             definition.path,
             symbol_bindings=initial_bindings,
         )
+    # Same refusal as load_full_graph and the bench_parallel preflight: an
+    # unresolved user-Triton launch names a kernel_side_table index that only
+    # the capturing process can resolve. A graph whose kernels were resolved
+    # from a bundle no longer calls the HOP, so it passes.
+    if full_graph_calls_user_triton(definition):
+        raise _user_triton_replay_error(definition)
     sidecar = definition.metadata.get("sidecar") or {}
     symbols = sidecar.get("symbols") or {}
     guards = sidecar.get("guards") or []
