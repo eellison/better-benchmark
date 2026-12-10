@@ -301,6 +301,19 @@ def _parse_input_shapes_from_reader(content: str):
                 and isinstance(expr_node.value, str)
                 else None
             )
+            if value is None and expr is not None:
+                # Some writers omit the value even though the expression's
+                # symbols are bound (module-level `sN = ...` or other inputs).
+                try:
+                    value = _evaluate_int_expression(expr, bindings)
+                except (SyntaxError, TypeError, ValueError):
+                    pass
+            if expr is not None and re.fullmatch(r"-?\d+", expr.strip()):
+                # A SymInt specialized to a constant (expr='992') traces as a
+                # plain int, so the captured placeholder is a scalar.
+                inputs.append({"kind": "scalar", "name": input_name(call),
+                               "value": int(expr)})
+                continue
             spec = {"kind": "symint", "name": input_name(call), "value": value}
             if expr is not None:
                 spec["symbolic_expr"] = expr
@@ -748,6 +761,13 @@ def load_graph_module(
     2. Validate the graph class whose signature describes those inputs
     3. Restore referenced tensor attributes
     4. Trace the instantiated module with make_fx to produce a GraphModule
+
+    ``tracing_mode="fake"`` traces without running the graph: inputs and the
+    tensor attributes recreated from the printed graph are FakeTensors on the
+    graph's devices (no GPU needed), so no device memory is allocated and
+    value-dependent ops (repeat_interleave with output_size) cannot assert.
+    Side-effect ops registered in mask_rules are stripped from the source
+    when nothing reads their results.
     """
     import re
     import torch
@@ -770,6 +790,10 @@ def load_graph_module(
     # Also strip `mod = Repro()` lines at module level that appear before __main__
     # (the file creates the instance itself which we'll do ourselves)
     content = re.sub(r'^mod\s*=\s*Repro\(\)\s*$', '', content, flags=re.MULTILINE)
+
+    from mask_rules import strip_side_effect_source
+
+    content, stripped, strip_blocked = strip_side_effect_source(content)
 
     try:
         from full_graph_harness import (
@@ -821,6 +845,20 @@ def load_graph_module(
             annotation_path.read_text().replace("class <lambda>", "class Repro")
             if annotation_path is not None else content
         )
+        if annotation_path is not None:
+            annotation_content, annotation_stripped, annotation_blocked = (
+                strip_side_effect_source(annotation_content)
+            )
+            if sorted(annotation_stripped) != sorted(stripped):
+                raise ValueError(
+                    "runnable and post-grad graph disagree on strippable "
+                    f"side-effect ops: {stripped} vs {annotation_stripped}"
+                )
+            strip_blocked = strip_blocked + annotation_blocked
+        side_effects = {
+            "stripped": stripped,
+            "blocked": [list(item) for item in strip_blocked],
+        }
         annotation_specs = (
             parse_full_graph_inputs(annotation_content)
             if saved_definition is not None or annotation_path is not None or not reader_specs
@@ -867,9 +905,30 @@ def load_graph_module(
             parse_full_graph_tensor_attrs,
         )
 
+        static_fake_mode = None
+        if tracing_mode == "fake":
+            from torch._subclasses.fake_tensor import FakeTensorMode
+            from torch.fx.experimental.symbolic_shapes import ShapeEnv
+
+            static_fake_mode = FakeTensorMode(
+                allow_non_fake_inputs=True,
+                shape_env=ShapeEnv(),
+                static_shapes=True,
+            )
         dev = torch.device('cuda:0') if torch.cuda.is_available() else torch.device('cpu')
-        if saved_definition is None and not hasattr(instance, 'graph'):
+        if static_fake_mode is not None:
+            # Fake tensors need no GPU: keep the graph's own device. Unannotated inputs take the graph's single
+            # annotated device type, else cuda:0.
+            annotated = {
+                ("cuda" if str(s.get("device")).startswith("cuda") else "cpu")
+                for s in [*(x for x in input_shapes if isinstance(x, dict)),
+                          *parse_full_graph_tensor_attrs(graph_content).values()]
+                if s.get("device")
+            }
+            dev = torch.device("cpu") if annotated == {"cpu"} else torch.device("cuda:0")
+        if saved_definition is None and not hasattr(instance, 'graph') and static_fake_mode is None:
             instance = instance.to(dev)
+        fake_attr_records = {}
         recorded_attrs = saved_sidecar.get("tensor_attrs") or {}
         existing_attrs = dict(instance.named_buffers()) | dict(instance.named_parameters())
         missing_attrs = {name: spec for name, spec in
@@ -891,6 +950,19 @@ def load_graph_module(
                 _validate_tensor_layout(tuple(spec["shape"]), spec.get("stride"), 0)
                 if tuple(spec["shape"]) != tuple(source_value.shape) or _torch_dtype(spec["dtype"]) != source_value.dtype:
                     raise ValueError(f"paired tensor attribute {attr_name!r} disagrees with runnable shape/dtype")
+            if static_fake_mode is not None:
+                # Shape/dtype/stride/device are all tracing needs; the sidecar gets what the real path would record.
+                attr_dev = (torch.device("cuda:0") if str(spec.get("device") or dev).startswith("cuda")
+                            else torch.device("cpu"))
+                stride = spec.get("stride")
+                with static_fake_mode:
+                    if stride is not None:
+                        buf = torch.empty_strided(tuple(spec["shape"]), tuple(stride),
+                                                  dtype=_torch_dtype(spec["dtype"]), device=attr_dev)
+                    else:
+                        buf = torch.empty(tuple(spec["shape"]), dtype=_torch_dtype(spec["dtype"]), device=attr_dev)
+                fake_attr_records[attr_name] = source_value if source_value is not None else spec
+            elif source_value is not None:
                 buf = source_value.to(_resolve_device(spec.get("device"), str(dev)))
                 if spec.get("stride") is not None and tuple(spec["stride"]) != buf.stride():
                     buf, = make_inputs_from_full_graph_specs([spec], default_device=str(dev))
@@ -904,6 +976,7 @@ def load_graph_module(
 
         # If already a GraphModule (has .graph), return directly
         if hasattr(instance, 'graph'):
+            instance.meta["better_benchmark_side_effects"] = side_effects
             return instance
 
         # Otherwise, trace with make_fx to produce a proper GraphModule
@@ -913,8 +986,6 @@ def load_graph_module(
 
         from torch.fx.experimental.proxy_tensor import make_fx
 
-        # Create inputs on CUDA (forward methods typically hardcode cuda:0 device)
-        dev = torch.device('cuda:0') if torch.cuda.is_available() else torch.device('cpu')
 
         def normalize_input_spec(spec):
             if isinstance(spec, dict):
@@ -956,7 +1027,9 @@ def load_graph_module(
             stride = spec.get("stride")
             storage_offset = int(spec.get("storage_offset", 0) or 0)
             device_text = spec.get("device") or ""
-            if device_text.startswith("cuda") and torch.cuda.is_available():
+            if device_text.startswith("cuda") and (
+                static_fake_mode is not None or torch.cuda.is_available()
+            ):
                 tensor_dev = torch.device("cuda:0")
             elif device_text.startswith("cpu"):
                 tensor_dev = torch.device("cpu")
@@ -971,6 +1044,12 @@ def load_graph_module(
                 ).to(dtype)
             else:
                 make_base = lambda size: torch.randn(size, dtype=dtype, device=tensor_dev)
+            if static_fake_mode is not None:
+                make_real = make_base
+
+                def make_base(size):
+                    with static_fake_mode:
+                        return make_real(size)
 
             if stride is not None or storage_offset or spec.get("storage_nbytes") is not None:
                 if stride is None:
@@ -1044,6 +1123,39 @@ def load_graph_module(
                     spec["gen"] = {"kind": "constant", "value": 0}
             alias_specs.append(spec)
         symbolic_fake_mode = None
+
+        # A post-grad graph can view a tensor that only Inductor's IR can
+        # view, e.g. a padded matmul's sliced output; eager rejects it. Such
+        # a view is traced as a reshape (a copy), only when the view would
+        # raise. The graph is rejected if anything could observe the lost
+        # aliasing (see _check_copied_views).
+        copied_views = []
+
+        def view_or_reshape(a, size):
+            from torch._prims_common import infer_size
+            from torch._subclasses.fake_impls import (
+                _compute_stride,
+                _view_has_unbacked_input,
+            )
+
+            if _view_has_unbacked_input(a, size):
+                return NotImplemented
+            try:
+                shape = infer_size(size, a.numel())
+            except (RuntimeError, ValueError):
+                return NotImplemented
+            if _compute_stride(a.shape, a.stride(), shape) is not None:
+                return NotImplemented
+            copied_views.append((tuple(a.shape), tuple(a.stride()), tuple(size)))
+            return torch.ops.aten.reshape.default(a, size)
+
+        decompositions = {
+            torch.ops.aten.view.default: view_or_reshape,
+            # What make_fx installs when it is given no table.
+            torch.ops.aten.detach.default: (
+                torch._decomp.decompositions.nop_decomposition
+            ),
+        }
         if tracing_mode == "symbolic":
             from torch.fx.experimental.symbolic_shapes import ShapeEnv
             from torch._subclasses.fake_tensor import FakeTensorMode
@@ -1135,12 +1247,15 @@ def load_graph_module(
                             extent = torch.sym_max(extent, offset)
                             base = torch.empty((extent,), dtype=value.dtype, device=value.device)
                             symbolic_inputs[index] = base.as_strided(value.shape, value.stride(), offset)
-                    gm = make_fx(instance, tracing_mode="symbolic", _allow_non_fake_inputs=True)(*symbolic_inputs)
+                    gm = make_fx(instance, decomposition_table=decompositions, tracing_mode="symbolic",
+                                 _allow_non_fake_inputs=True)(*symbolic_inputs)
             else:
-                gm = make_fx(instance, tracing_mode="fake", _allow_non_fake_inputs=True)(*inputs)
+                gm = make_fx(instance, decomposition_table=decompositions, tracing_mode="fake",
+                             _allow_non_fake_inputs=True)(*inputs)
         else:
             captured_dynamic = False
-            gm = make_fx(instance, tracing_mode=tracing_mode, _allow_non_fake_inputs=True)(*inputs)
+            gm = make_fx(instance, decomposition_table=decompositions, tracing_mode=tracing_mode,
+                         _allow_non_fake_inputs=True)(*inputs)
             input_shapes = [
                 {key: value for key, value in spec.items()
                  if not key.startswith("symbolic_") and key != "storage_nbytes_expr"}
@@ -1149,6 +1264,8 @@ def load_graph_module(
             for spec in input_shapes:
                 if spec.get("kind") in {"symint", "symfloat"}:
                     spec["kind"] = "scalar"
+        if copied_views:
+            _check_copied_views(gm, copied_views)
         structured_constants = any(spec.get("kind") == "scalar"
                                    and isinstance(spec.get("value"), (tuple, list, dict))
                                    for spec in input_shapes)
@@ -1168,6 +1285,7 @@ def load_graph_module(
             saved_definition is None or set(saved_sidecar.get("symbols") or {})
             <= set(saved_definition.metadata.get("symbol_bindings") or {}))
         gm.meta["better_benchmark_captured_dynamic"] = captured_dynamic
+        gm.meta["better_benchmark_side_effects"] = side_effects
         if captured_dynamic and saved_sidecar.get("symbols"):
             gm.meta["better_benchmark_saved_symbol_contract"] = {
                 "symbols": saved_sidecar["symbols"], "guards": saved_sidecar.get("guards", []),
@@ -1178,13 +1296,68 @@ def load_graph_module(
                     source_code, input_shapes, None if captured_dynamic else source_observations)
             gm.meta["better_benchmark_source_code"] = source_code
             gm.meta["better_benchmark_source_tensor_attrs"] = {
-                **dict(instance.named_buffers()), **dict(instance.named_parameters()),
+                **dict(instance.named_buffers()), **dict(instance.named_parameters()), **fake_attr_records,
             }
         return gm
 
     except Exception as e:
         print(f"  Failed to load {graph_path.name}: {e}")
         return None
+
+
+def _check_copied_views(gm, copied_views) -> None:
+    """Reject a graph in which a view traced as a copy could change results.
+
+    A copy loses the view's aliasing, which matters if anything writes to
+    memory (an in-place op or a mutating higher-order op anywhere in the
+    graph) or reads the copy's storage directly (as_strided on the copy or
+    on a view of it).
+    """
+    import torch
+
+    aten = torch.ops.aten
+    functional_hops = {
+        "auto_functionalized",
+        "auto_functionalized_v2",
+        "triton_kernel_wrapper_functional",
+    }
+    storage_ops = {
+        aten.as_strided.default,
+        aten.as_strided_.default,
+        aten.as_strided_scatter.default,
+    }
+    copies = {
+        node
+        for node in gm.graph.nodes
+        if node.target is aten._unsafe_view.default
+        and getattr(node.args[0], "target", None) is aten.clone.default
+    }
+    aliases = set(copies)
+    for node in gm.graph.nodes:
+        target = node.target
+        if isinstance(target, torch._ops.HigherOrderOperator):
+            if target.name() not in functional_hops:
+                raise ValueError(
+                    f"graph views a tensor eager cannot view {copied_views[0]} "
+                    f"and calls {target.name()}"
+                )
+            continue
+        if not isinstance(target, torch._ops.OpOverload):
+            continue
+        if target._schema.is_mutable:
+            raise ValueError(
+                f"graph views a tensor eager cannot view {copied_views[0]} "
+                "and has in-place ops"
+            )
+        reads_copy = any(arg in aliases for arg in node.all_input_nodes)
+        if reads_copy and target in storage_ops:
+            raise ValueError(
+                f"graph views a tensor eager cannot view {copied_views[0]} "
+                "and reads its storage with as_strided"
+            )
+        returns = target._schema.returns
+        if reads_copy and returns and returns[0].alias_info is not None:
+            aliases.add(node)
 
 
 def process_graph_with_hook(gm, label: str, output_dir: Path, suite: str):
