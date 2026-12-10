@@ -79,6 +79,7 @@ def _float64_inputs(inputs: Any, dtype: Any = None) -> Any:
     return tree_map(upcast, inputs)
 
 
+
 def _run_seeded(fn: Any, make_inputs: Any, seed: int, *, upcast: Any = False) -> Any:
     """Run ``fn`` on fresh inputs from ``make_inputs`` and return a copy of its outputs.
 
@@ -142,6 +143,7 @@ def _offload(value: Any) -> tuple[Any, list[Any]]:
     return tree_unflatten(leaves, spec), devices
 
 
+
 def _restore(value: Any, devices: list[Any]) -> Any:
     from torch.utils._pytree import tree_flatten, tree_unflatten
 
@@ -149,7 +151,9 @@ def _restore(value: Any, devices: list[Any]) -> Any:
     return tree_unflatten([leaf if d is None else leaf.to(d) for leaf, d in zip(leaves, devices)], spec)
 
 
-def _fp64_reference(fn: Any, make_inputs: Any, seed: int, dtype: Any = None) -> tuple[Any | None, str | None]:
+def _fp64_reference(
+    fn: Any, make_inputs: Any, seed: int, dtype: Any = None, keep_float8: bool = False,
+) -> tuple[Any | None, str | None]:
     """Run a float64 (or ``dtype``) copy of ``fn`` on such copies of the narrower float inputs.
 
     Casts to narrower float dtypes inside ``fn`` also produce float64 (or
@@ -171,12 +175,28 @@ def _fp64_reference(fn: Any, make_inputs: Any, seed: int, dtype: Any = None) -> 
 
         def run(*inputs: Any) -> Any:
             # only the run: under the mode, make_inputs' randn(dtype=float32) would draw different float64 values
-            with float64_casts_mode(dtype):
+            with float64_casts_mode(dtype, keep_float8=keep_float8):
                 return fn64(*inputs)
 
         return _run_seeded(run, make_inputs, seed, upcast=dtype), None
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"[:300]
+
+
+def upcast_reference(
+    fn: Any,
+    make_inputs: Any,
+    seed: int,
+    target: Any,
+    errors: list[str] | None = None,
+) -> Any | None:
+    """The ``target``-precision reference of ``_fp64_reference`` (float inputs, parameters, casts and factory
+    dtypes narrower than ``target`` upcast), with casts to float8 keeping their quantization. Returns ``None``
+    when the run fails (unsupported dtype, OOM, ...), appending the error to ``errors``."""
+    out, error = _fp64_reference(fn, make_inputs, seed, dtype=target, keep_float8=True)
+    if error is not None and errors is not None:
+        errors.append(error)
+    return out
 
 
 def _has_low_precision_leaf(value: Any) -> bool:
