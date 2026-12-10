@@ -1,4 +1,5 @@
 import sys
+from operator import mul
 from pathlib import Path
 
 import pytest
@@ -129,6 +130,89 @@ def test_repeat_interleave_and_cumsum_offsets_get_valid_inputs():
     assert offsets.diff().max() <= 8
 
 
+@pytest.mark.parametrize("keyword", [False, True])
+def test_self_tensor_repeat_interleave_constrains_repeats_not_self(keyword):
+    graph = torch.fx.Graph()
+    values, repeats = graph.placeholder("values"), graph.placeholder("repeats")
+    values.meta["val"] = torch.tensor([11, 12, 13])
+    repeats.meta["val"] = torch.tensor([1, 3, 2])
+    target = torch.ops.aten.repeat_interleave.self_Tensor
+    if keyword:
+        op = graph.call_function(target, kwargs={"self": values, "repeats": repeats, "output_size": 6})
+    else:
+        op = graph.call_function(target, (values, repeats), {"output_size": 6})
+    graph.output(op)
+    gm = torch.fx.GraphModule(torch.nn.Module(), graph)
+
+    jagged = jagged_input_specs(gm, [op])
+    assert jagged.covered == {op}
+    assert jagged.specs.keys() == {"repeats"}
+    generated = make_jagged_tensor(jagged.specs["repeats"], (3,), torch.int64, "cpu")
+    assert generated.sum() == 6
+    assert target(values.meta["val"], generated, output_size=6).numel() == 6
+
+    repeats.meta["val"] = torch.tensor([2])
+    broadcast = jagged_input_specs(gm, [op])
+    assert broadcast.uncovered == {op}
+    assert not broadcast.specs
+
+
+def test_symbolic_caps_resolve_at_replay_and_apply_only_when_feasible(monkeypatch):
+    from torch.fx.experimental.symbolic_shapes import ShapeEnv
+
+    graph = torch.fx.Graph()
+    offsets, values, cap = (graph.placeholder(name) for name in ("offsets", "values", "cap"))
+    offsets.meta["val"] = torch.tensor([0, 2, 6])
+    values.meta["val"] = torch.zeros(6)
+    u = ShapeEnv().create_unbacked_symint()
+    cap.meta["val"] = u
+    target = torch.ops.bbjag.to_padded.default
+    dynamic = graph.call_function(target, (values, offsets, cap))
+    static = graph.call_function(target, (values, offsets, 4))
+    graph.output((dynamic, static))
+    gm = torch.fx.GraphModule(torch.nn.Module(), graph)
+    monkeypatch.setitem(
+        jagged_inputs.LENGTHS_DISTRIBUTIONS, "peaked", lambda n, t, _: torch.tensor([t] + [0] * (n - 1))
+    )
+
+    jagged = jagged_input_specs(gm, [dynamic, static], distribution="peaked", symbol_values={u.node.expr: 5})
+    assert jagged.covered == {dynamic, static}
+    spec = {"kind": "tensor", "name": "offsets", "shape": [3], "dtype": "int64", "device": "cpu",
+            "gen": jagged.specs["offsets"]}
+    spec = spec_from_compact(compact_from_spec(spec, include_name=True))
+    for cap_value, expected in [(3, [0, 3, 6]), (5, [0, 4, 6])]:
+        actual, _ = make_inputs_from_full_graph_specs([spec, {"kind": "symint", "name": "cap", "value": cap_value}])
+        assert actual.tolist() == expected
+    # max_len only truncates the output: a cap the total cannot fit under is
+    # ignored, so the lengths still add up to the real total.
+    actual, _ = make_inputs_from_full_graph_specs([spec, {"kind": "symint", "name": "cap", "value": 2}])
+    assert actual.tolist() == [0, 6, 6]
+
+    infeasible = jagged_input_specs(gm, [dynamic, static], symbol_values={u.node.expr: 2})
+    assert infeasible.covered == {dynamic, static}
+    assert capture_hook.graph_mask(gm, infeasible) is None
+
+
+def test_symbolic_total_with_no_matching_input_stays_masked():
+    from torch.fx.experimental.symbolic_shapes import ShapeEnv
+
+    graph = torch.fx.Graph()
+    repeats, size = graph.placeholder("repeats"), graph.placeholder("size")
+    repeats.meta["val"] = torch.tensor([2, 4])
+    u = ShapeEnv().create_unbacked_symint()
+    size.meta["val"] = u
+    total = graph.call_function(mul, (2, size))
+    total.meta["val"] = 2 * u
+    op = graph.call_function(torch.ops.aten.repeat_interleave.Tensor, (repeats,), {"output_size": total})
+    graph.output(op)
+    gm = torch.fx.GraphModule(torch.nn.Module(), graph)
+
+    jagged = jagged_input_specs(gm, [op], symbol_values={u.node.expr: 3})
+    assert jagged.uncovered == {op}
+    assert not jagged.specs
+    assert capture_hook.graph_mask(gm, jagged) == {"reasons": ["jagged"], "scope": "graph"}
+
+
 def test_input_read_two_ways_stays_masked():
     def fn(lengths, values):
         rep = torch.ops.aten.repeat_interleave.Tensor(lengths, output_size=values.shape[0])
@@ -237,3 +321,17 @@ def test_upstream_refinement_keeps_our_jagged_generators():
     specs[0].update(gen=ours, generator=ours, constraint_source="jagged_inputs")
     refined = full_graph_inputs.refine_unobserved_inputs(SRC, specs)
     assert refined[0]["gen"] == ours
+
+
+def test_repro_configs_resolve_symbolic_caps():
+    from repro_harness import make_inputs_from_config
+
+    gen = {"kind": jagged_inputs.OFFSETS_KIND, "total": {"size": ["values", 0], "value": 6},
+           "max_len": [{"sym": "cap", "value": 5}], "distribution": "uniform"}
+    config = {"inputs": [
+        {"name": "values", "kind": "tensor", "shape": [6], "dtype": "float32", "device": "cpu"},
+        {"name": "offsets", "kind": "tensor", "shape": [3], "dtype": "int64", "device": "cpu", "gen": gen},
+        {"name": "cap", "kind": "symint", "value": 5},
+    ]}
+    offsets = make_inputs_from_config(config)[1]
+    assert offsets[0] == 0 and offsets[-1] == 6

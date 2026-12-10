@@ -87,18 +87,27 @@ def make_lengths(count: int, total: int, max_len: int | None = None,
     return lengths
 
 
-def resolve_total(gen: dict, specs: list[dict]) -> int:
-    """The concrete total of a jagged generator, read from the other input
-    specs of the same graph (after any symbolic point is instantiated), or
-    the captured value when they are not given."""
-    ref = gen["total"]
-    by_name = {spec.get("name"): spec for spec in specs}
+def _resolve_ref(ref: dict, by_name: dict) -> int:
     if "sym" in ref and ref["sym"] in by_name:
         return int(by_name[ref["sym"]]["value"])
     if "size" in ref and ref["size"][0] in by_name:
         name, dim = ref["size"]
         return int(by_name[name]["shape"][dim])
     return int(ref["value"])
+
+
+def resolve_total(gen: dict, specs: list[dict]) -> int:
+    """Resolve the total at this shape point, or use its captured value."""
+    return _resolve_ref(gen["total"], {spec.get("name"): spec for spec in specs})
+
+
+def resolve_max_len(gen: dict, specs: list[dict]) -> int | None:
+    """Take the tightest cap after resolving each bound at this shape point."""
+    caps = gen.get("max_len")
+    if isinstance(caps, list):
+        by_name = {spec.get("name"): spec for spec in specs}
+        return min(_resolve_ref(ref, by_name) for ref in caps)
+    return caps
 
 
 def make_jagged_tensor(gen: dict, shape: tuple, dtype: Any, device: Any) -> Any:
@@ -112,8 +121,11 @@ def make_jagged_tensor(gen: dict, shape: tuple, dtype: Any, device: Any) -> Any:
     if detect_fake_mode() is not None:
         return torch.empty(shape, dtype=dtype, device=device)
     count = shape[0] if gen["kind"] == LENGTHS_KIND else shape[0] - 1
-    total = gen["total_value"] if "total_value" in gen else resolve_total(gen, [])
-    lengths = make_lengths(count, int(total), gen.get("max_len"),
+    total = int(gen["total_value"] if "total_value" in gen else resolve_total(gen, []))
+    # max_len truncates the output of ops like jagged_to_padded_dense, so
+    # longer segments are legal: make_lengths applies it only when feasible.
+    max_len = resolve_max_len(gen, [])
+    lengths = make_lengths(count, total, max_len,
                            gen.get("distribution", DEFAULT_DISTRIBUTION))
     if gen["kind"] == OFFSETS_KIND:
         lengths = torch.cat([torch.zeros(1, dtype=torch.int64), lengths.cumsum(0)])
@@ -149,9 +161,38 @@ def _single(offsets):
     return offsets[0] if isinstance(offsets, (list, tuple)) and len(offsets) == 1 else None
 
 
+def _per_element_repeats(node, repeats):
+    import torch
+
+    val = getattr(repeats, "meta", {}).get("val")
+    operand = _arg(node, 0, "self")
+    values = getattr(operand, "meta", {}).get("val")
+    dim = _arg(node, 2, "dim")
+    if not isinstance(val, torch.Tensor) or val.ndim != 1:
+        return False
+    if not isinstance(values, torch.Tensor) or (dim is not None and not isinstance(dim, int)):
+        return False
+    if dim is not None and not -values.ndim <= dim < values.ndim:
+        return False
+    count = val.shape[0]
+    extent = values.numel() if dim is None else values.shape[dim]
+    count = count.node.expr if isinstance(count, torch.SymInt) else count
+    extent = extent.node.expr if isinstance(extent, torch.SymInt) else extent
+    # A singleton can broadcast; only support a repeat for each input element.
+    return count != 1 and count == extent
+
+
 def _repeat_interleave(node):
     size = node.kwargs.get("output_size")
-    repeats = node.args[0] if node.args else None
+    overload = getattr(node.target, "_overloadname", None)
+    if overload == "Tensor":
+        repeats = _arg(node, 0, "repeats")
+    elif overload == "self_Tensor":
+        repeats = _arg(node, 1, "repeats")
+        if not _per_element_repeats(node, repeats):
+            return None
+    else:
+        return None
     if size is None or repeats is None:
         return None
     return [(repeats, "lengths", size, None)]
@@ -321,8 +362,7 @@ def _hint(value, symbol_values=None):
 
 
 def _total_ref(total, placeholders, symbol_values=None):
-    """JSON reference to ``total``: a symbolic input or a dimension of a
-    tensor input when it is one, and always its captured value."""
+    """JSON reference to a scalar that is constant or follows a graph input."""
     import torch
 
     hint = _hint(total, symbol_values)
@@ -342,6 +382,7 @@ def _total_ref(total, placeholders, symbol_values=None):
                 for d, size in enumerate(pval.shape):
                     if isinstance(size, torch.SymInt) and size.node.expr == expr:
                         return {"size": [node.name, d], **ref}
+        return None
     return ref
 
 
@@ -376,22 +417,23 @@ def jagged_input_specs(gm, jagged_nodes, *, distribution=DEFAULT_DISTRIBUTION,
         for operand, kind, total, max_len in constraints:
             source = _source(operand, kind)
             ref = _total_ref(total, placeholders, symbol_values) if total is not None else None
-            if source is None or ref is None:
+            cap = _total_ref(max_len, placeholders, symbol_values) if max_len is not None else None
+            if source is None or ref is None or (max_len is not None and cap is None):
                 resolved = None
                 break
-            cap = _hint(max_len, symbol_values) if max_len is not None else None
-            resolved.append((source, ref, _hint(total, symbol_values), cap))
+            resolved.append((source, ref, cap))
         if resolved is None:
             result.uncovered.add(node)
             continue
-        for (placeholder, kind), ref, hint, max_len in resolved:
-            wanted.setdefault(placeholder, []).append((node, kind, ref, hint, max_len))
+        for (placeholder, kind), ref, cap in resolved:
+            wanted.setdefault(placeholder, []).append((node, kind, ref, cap))
         result.covered.add(node)
 
     for placeholder, uses in wanted.items():
         val = placeholder.meta.get("val")
-        kinds = {kind for _, kind, *_ in uses}
-        hints = {hint for *_, hint, _ in uses}
+        kinds = {kind for _, kind, _, _ in uses}
+        total = uses[0][2]
+        caps = [cap for _, _, _, cap in uses if cap is not None]
         ok = (
             isinstance(val, torch.Tensor)
             and val.dim() == 1
@@ -400,19 +442,18 @@ def jagged_input_specs(gm, jagged_nodes, *, distribution=DEFAULT_DISTRIBUTION,
             and tuple(val.stride()) == (1,)
             and placeholder.name not in grouped_inputs
             and len(kinds) == 1
-            and len(hints) == 1
-            and None not in hints
+            and all(ref == total for _, _, ref, _ in uses)
         )
+        max_len = min((cap["value"] for cap in caps), default=None)
         if not ok:
             for node, *_ in uses:
                 result.covered.discard(node)
                 result.uncovered.add(node)
             continue
-        caps = [m for *_, m in uses if m is not None]
         result.specs[placeholder.name] = {
             "kind": LENGTHS_KIND if kinds == {"lengths"} else OFFSETS_KIND,
-            "total": uses[0][2],
-            "max_len": min(caps) if caps else None,
+            "total": total,
+            "max_len": caps if any(len(cap) > 1 for cap in caps) else max_len,
             "distribution": distribution,
         }
     # A node is covered only if every input it constrains was kept.
