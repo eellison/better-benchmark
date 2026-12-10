@@ -55,6 +55,12 @@ from full_graph_harness import (
     _source_symbol_observations,
 )
 from input_codec import index_gen_from_observed
+from mask_rules import (
+    hw_unsupported_rule,
+    jagged_rule,
+    region_approx_index_rule,
+    side_effect_rule,
+)
 from replay_dependencies import replay_dependencies
 # Single source of truth for the emitted version marker: the generated repro
 # template stamps CURRENT_REPRO_VERSION rather than a hardcoded literal, so a
@@ -117,18 +123,134 @@ RUNTIME_ASSERT_OPS = {
 }
 
 
+# Masking: work the benchmark cannot measure faithfully. Node-level reasons
+# keep the node out of every partition and mask its whole graph: the
+# full-graph sidecar records the mask, the driver skips the graph's full-graph
+# bench, and projections hold its time at production. Partitions of the rest
+# of the graph are still captured. Region-level reasons mark a repro that is
+# still captured and timed but held at production in projections.
+MASK_REASONS = (
+    "jagged", "hstu", "user_triton", "side_effect", "hw_unsupported", "approx_index"
+)
+NODE_MASK_REASONS = frozenset(
+    {"jagged", "hstu", "user_triton", "side_effect", "hw_unsupported"}
+)
+REGION_MASK_REASONS = frozenset({"approx_index"})
+NON_FUSIBLE_MASK_REASONS = NODE_MASK_REASONS
+GRAPH_SCOPE_MASK_REASONS = NODE_MASK_REASONS
+
+
+def _mask_user_triton(node: fx.Node) -> str | None:
+    """A user-defined Triton kernel launch: the saved graph names the kernel
+    only by its index into the capturing process's kernel_side_table, so no
+    other process can replay it."""
+    from replay_dependencies import USER_TRITON_HOPS
+
+    target = node.target
+    if (
+        node.op == "call_function"
+        and isinstance(target, torch._ops.HigherOrderOperator)
+        and target.name() in USER_TRITON_HOPS
+    ):
+        return "user_triton"
+    return None
+
+
+# Node rules. Each maps an fx.Node to a reason in NODE_MASK_REASONS, or None;
+# any other value is ignored. To add a rule, append a function here. It must
+# decide from the node and its graph alone (a saved full graph or runnable),
+# never from process state such as the kernel_side_table, because saved
+# artifacts are checked in other processes (hw_unsupported_rule is the one
+# exception: it reads the benchmark target's compute capability). Every rule
+# runs, and a node is masked for all the reasons returned.
+MASK_RULES: list = [
+    _mask_user_triton, side_effect_rule, jagged_rule, hw_unsupported_rule
+]
+
+# Region rules. Each maps a partition (its list of nodes in the full graph) to
+# a reason in REGION_MASK_REASONS, or None; any other value is ignored. To add
+# a rule, append a function here; like node rules it must decide from the
+# graph alone. The first rule that returns a reason wins, and the reason is
+# recorded as the repro's "masked_reason".
+REGION_MASK_RULES: list = [region_approx_index_rule]
+
+
+_warned_mask_reasons: set = set()
+
+
+def _warn_unknown_mask_reason(rule, reason, allowed) -> None:
+    key = (getattr(rule, "__name__", repr(rule)), reason)
+    if key in _warned_mask_reasons:
+        return
+    _warned_mask_reasons.add(key)
+    print(
+        f"[capture_hook] WARNING: mask rule {key[0]} returned {reason!r}, "
+        f"not one of {sorted(allowed)}; ignored",
+        file=sys.stderr,
+    )
+
+
+def mask_reasons(node: fx.Node) -> tuple[str, ...]:
+    """Every reason ``node`` is masked, in MASK_RULES order, without
+    duplicates; empty when it is not masked."""
+    reasons: list[str] = []
+    for rule in MASK_RULES:
+        reason = rule(node)
+        if reason in NODE_MASK_REASONS:
+            if reason not in reasons:
+                reasons.append(reason)
+        elif reason is not None:
+            _warn_unknown_mask_reason(rule, reason, NODE_MASK_REASONS)
+    return tuple(reasons)
+
+
+def mask_reason(node: fx.Node) -> str | None:
+    """The first reason ``node`` is masked, or None."""
+    reasons = mask_reasons(node)
+    return reasons[0] if reasons else None
+
+
+def region_mask_reason(comp: list) -> str | None:
+    """The reason partition ``comp``'s repro is masked, or None."""
+    for rule in REGION_MASK_RULES:
+        reason = rule(comp)
+        if reason in REGION_MASK_REASONS:
+            return reason
+        if reason is not None:
+            _warn_unknown_mask_reason(rule, reason, REGION_MASK_REASONS)
+    return None
+
+
+def graph_mask(gm: fx.GraphModule) -> dict | None:
+    """Graph-level mask for a full-graph sidecar, or None when nothing in the
+    graph or its HOP subgraphs is masked with a graph-scope reason."""
+    reasons = {
+        reason
+        for module in gm.modules()
+        if isinstance(module, fx.GraphModule)
+        for node in module.graph.nodes
+        for reason in mask_reasons(node)
+        if reason in GRAPH_SCOPE_MASK_REASONS
+    }
+    if not reasons:
+        return None
+    return {"reasons": sorted(reasons), "scope": "graph"}
+
+
 def partition_node_is_supported(node: fx.Node) -> bool:
     """Capture-pipeline fusibility test for a single node.
 
     A node belongs in a fusible partition if it is a transparent view op or
     Inductor's is_fusible_node says it has a fusible lowering (no BLAS/cuDNN
-    flop-counter ops, no fallbacks, no collectives). Runtime asserts are
-    never fusible: they have no compute to time, and their symbolic inputs
-    have no value outside the trace.
+    flop-counter ops, no fallbacks, no collectives), and it is not masked as
+    non-fusible. Runtime asserts are never fusible: they have no compute to
+    time, and their symbolic inputs have no value outside the trace.
     """
     from torch._inductor.fx_passes.fusion_regions import is_fusible_node
 
     if node.op == "call_function" and node.target in RUNTIME_ASSERT_OPS:
+        return False
+    if NON_FUSIBLE_MASK_REASONS.intersection(mask_reasons(node)):
         return False
     if node.op == "call_function" and node.target in TRANSPARENT_OPS:
         return True
@@ -156,6 +278,9 @@ def graph_node_accounting(gm: fx.GraphModule, components=None,
       constant_folded: (only when ``constant_folded`` is given) computed
           once at load time by runtime constant folding, so neither a
           per-call kernel nor an extern
+      masked: (only when some node is masked) outside every partition and
+          masked by ``mask_reasons``; logged as op-target ->
+          {"count", "reasons"} with every reason any such node had
 
     Every bucket logs the aggregate op-target -> count set (graph
     level, never per-partition — partition contents live in the canonical
@@ -175,6 +300,7 @@ def graph_node_accounting(gm: fx.GraphModule, components=None,
     }
     if constant_folded is not None:
         buckets["constant_folded"] = collections.Counter()
+    masked: dict[str, dict] = {}
     total = 0
     for node in gm.graph.nodes:
         if node.op != "call_function":
@@ -187,19 +313,28 @@ def graph_node_accounting(gm: fx.GraphModule, components=None,
         else:
             name = (f"{getattr(node.target, '__module__', '')}."
                     f"{getattr(node.target, '__name__', node.target)}").lstrip(".")
+        reasons = () if node in partitioned else mask_reasons(node)
         if constant_folded is not None and node in constant_folded:
             buckets["constant_folded"][name] += 1
+        elif reasons:
+            entry = masked.setdefault(name, {"count": 0, "reasons": set()})
+            entry["count"] += 1
+            entry["reasons"].update(reasons)
         elif node in partitioned:
             buckets["fusible_in_partition"][name] += 1
         elif partition_node_is_supported(node):
             buckets["fusible_unpartitioned"][name] += 1
         else:
             buckets["non_fusible"][name] += 1
-    return {
-        "total_call_functions": total,
-        "counts": {k: sum(v.values()) for k, v in buckets.items()},
-        "ops": {k: dict(sorted(v.items())) for k, v in buckets.items()},
-    }
+    counts = {k: sum(v.values()) for k, v in buckets.items()}
+    ops = {k: dict(sorted(v.items())) for k, v in buckets.items()}
+    if masked:
+        counts["masked"] = sum(entry["count"] for entry in masked.values())
+        ops["masked"] = {
+            name: {"count": entry["count"], "reasons": sorted(entry["reasons"])}
+            for name, entry in sorted(masked.items())
+        }
+    return {"total_call_functions": total, "counts": counts, "ops": ops}
 
 
 def partition_has_reduction(nodes) -> bool:
@@ -465,6 +600,62 @@ def runtime_constant_nodes(gm: fx.GraphModule, constant_placeholders) -> set:
     return folded
 
 
+# Placeholder dtypes for symbolic scalars (forward() takes a Python value).
+_SCALAR_PLACEHOLDER_DTYPES = frozenset({"symint", "symfloat", "symbool"})
+
+
+def _input_symbol_values(gm: fx.GraphModule) -> dict:
+    """{symbol: value} for graph inputs that are (or have dims that are) a
+    bare symbol, from the concrete input specs the ingest loader recorded."""
+    specs = (gm.meta or {}).get("better_benchmark_input_specs") or []
+    placeholders = [n for n in gm.graph.nodes if n.op == "placeholder"]
+    values: dict = {}
+    if len(specs) != len(placeholders):
+        return values
+    for node, spec in zip(placeholders, specs):
+        if not isinstance(spec, dict):
+            continue
+        val = node.meta.get("val")
+        if isinstance(val, torch.SymInt) and spec.get("kind") == "symint":
+            pairs = [(val, spec.get("value", spec.get("hint")))]
+        elif isinstance(val, torch.Tensor) and "shape" in spec:
+            pairs = list(zip(val.shape, spec["shape"]))
+        else:
+            continue
+        for sym, concrete in pairs:
+            expr = getattr(getattr(sym, "node", None), "expr", None)
+            if expr is not None and expr.is_Symbol and isinstance(concrete, int):
+                values[expr] = concrete
+    return values
+
+
+def _sym_hint(x, known: dict | None = None):
+    """Concrete value of a SymInt/SymFloat/SymBool, or None.
+
+    SymNode.hint is None for expressions the trace specialized to a
+    constant and for unbacked symbols; fall back to the expression itself,
+    the ShapeEnv's backed values, and ``known`` symbol values.
+    """
+    node = getattr(x, "node", None)
+    if node is None:
+        return x
+    if getattr(node, "hint", None) is not None:
+        return node.hint
+    expr = node.expr
+    shape_env = getattr(node, "shape_env", None)
+    if expr.free_symbols:
+        values = dict(getattr(shape_env, "var_to_val", None) or {})
+        values.update(known or {})
+        import sympy
+
+        expr = sympy.sympify(expr.xreplace(
+            {k: sympy.sympify(v) for k, v in values.items() if v is not None}))
+    if expr.free_symbols:
+        return None
+    if isinstance(x, torch.SymBool):
+        return bool(expr)
+    return float(expr) if isinstance(x, torch.SymFloat) else int(expr)
+
 # ---------------------------------------------------------------------------
 # Dynamic-shape capture: SymInt expr + ShapeEnv harvesting (design §2.1)
 #
@@ -550,6 +741,7 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
         se = _shape_env_of(x)
         if se is not None and _seen_shape_env[0] is None:
             _seen_shape_env[0] = se
+    known_symbols = _input_symbol_values(gm)
 
     def _resolve_sym(x):
         """Concrete trace materialization value for symbolic metadata.
@@ -719,6 +911,19 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
             expr = _sym_expr_str(val)
             if expr is not None:
                 placeholder_info[name]["expr"] = expr
+        elif val is not None and isinstance(val, torch.SymBool):
+            # A size comparison computed outside the partition (s0 >= 4)
+            # feeding it: forward() takes the comparison's concrete value.
+            hint = _sym_hint(val, known_symbols)
+            if hint is None:
+                raise ValueError(f"symbolic bool input {name!r} ({val}) has no concrete value")
+            placeholder_info[name] = {
+                "shape": [],
+                "stride": [],
+                "dtype": "symbool",
+                "device": "cpu",
+                "hint": bool(hint),
+            }
 
     _ph_names_used: set[str] = set()
 
@@ -824,6 +1029,9 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
         if len(args) < 2 or not isinstance(args[1], (list, tuple)):
             return args
         shape_list = list(args[1])
+        # A dim read from a symbolic input stays a reference to it.
+        if any(isinstance(d, fx.Node) for d in shape_list):
+            return args
         if not _should_lift_shape(shape_list):
             return args
         # Symbolic shape list: keep it inline (don't lift). Note the env for
@@ -1538,7 +1746,7 @@ def canonicalize_subgraph(sub_gm, placeholder_info, shape_params=None):
     fake_inputs = []
 
     for name, info in placeholder_info.items():
-        if info.get("dtype") in {"symint", "symfloat"}:
+        if info.get("dtype") in _SCALAR_PLACEHOLDER_DTYPES:
             print(
                 f"[canonicalize] symbolic scalar placeholder {name!r}: "
                 "retrace skipped "
@@ -2054,7 +2262,7 @@ class _CaptureState:
                 input_lines.append(f"    {shape_params[name]},  # {name}")
                 continue
             info = placeholder_info.get(name)
-            if info and info["dtype"] not in {"symint", "symfloat"}:
+            if info and info["dtype"] not in _SCALAR_PLACEHOLDER_DTYPES:
                 shape = info["shape"]
                 stride = info.get("stride", [])
                 dtype = info["dtype"]
@@ -2116,6 +2324,8 @@ class _CaptureState:
                 val = info.get("hint", 1)
                 input_lines.append(
                     f"    {val},  # {name} ({info['dtype']})")
+            elif info and info.get("dtype") == "symbool":
+                input_lines.append(f"    {info['hint']},  # {name} (symbolic bool)")
             else:
                 input_lines.append(f"    torch.tensor(1),  # {name} (unknown shape)")
 
@@ -2196,7 +2406,7 @@ class _CaptureState:
                 compact_inputs.append(["S", dims])
             else:
                 info = placeholder_info.get(name)
-                if info and info["dtype"] not in {"symint", "symfloat"}:
+                if info and info["dtype"] not in _SCALAR_PLACEHOLDER_DTYPES:
                     spec = {
                         "kind": "tensor",
                         "shape": info["shape"],
@@ -2268,6 +2478,8 @@ class _CaptureState:
                             info.get("float_dtype", "float32"),
                         ])
 
+                elif info and info.get("dtype") == "symbool":
+                    compact_inputs.append(["sc", info["hint"]])
         # Render the human signature from a CONCRETE (hint-evaluated) copy —
         # render_T can't print expr strings, and the signature is
         # documentation; the data is compact_inputs.
@@ -2478,6 +2690,17 @@ if __name__ == "__main__":
             "replay_dependencies": replay_dependencies(gm, source=full_code),
             "source_locations_stripped": self.strip_source_locations,
         }
+        mask = graph_mask(gm)
+        if mask is not None:
+            extra["masked"] = mask
+        side_effects = (gm.meta or {}).get("better_benchmark_side_effects") or {}
+        if side_effects.get("stripped") or side_effects.get("blocked"):
+            # Ops removed from (or kept in) the source at ingest; see
+            # mask_rules.strip_side_effect_source.
+            extra["side_effects"] = {
+                "stripped": dict(collections.Counter(side_effects.get("stripped", []))),
+                "blocked": side_effects.get("blocked", []),
+            }
         if components is not None:
             extra["node_accounting"] = graph_node_accounting(
                 gm, components, constant_folded=constant_folded,
@@ -2569,8 +2792,19 @@ if __name__ == "__main__":
             # extracted+hashed directly here, bypassing canonicalization,
             # which is how live-cut hashes diverged from artifact/retrace
             # hashes (the resnet18 live-vs-artifact hash drift, fixed 2026-06).
-            pattern = compute_partition_pattern(
-                comp, gm, observed_stats=self._current_observed_stats)
+            try:
+                pattern = compute_partition_pattern(
+                    comp, gm, observed_stats=self._current_observed_stats)
+            except ValueError as e:
+                # A partition input without a concrete value: record it like
+                # any other dropped region rather than abort the graph.
+                self.dropped.append({
+                    "filename": None,
+                    "pattern_hash": None,
+                    "shape_hash": None,
+                    "reason": f"ValueError: {str(e)[:300]}",
+                })
+                continue
             if pattern is None:
                 continue
             sub_gm = pattern["sub_gm"]
@@ -2626,6 +2860,7 @@ if __name__ == "__main__":
                 "origin_ops": origin_ops,
                 "reduction_types": [r["reduction_type"] for r in reduction_infos],
             }
+            masked_reason = region_mask_reason(comp)
 
             if is_reduction:
                 red_types = "_".join(sorted(set(r["reduction_type"] for r in reduction_infos)))
@@ -2660,6 +2895,8 @@ if __name__ == "__main__":
                     entry["symbols"] = shape_env_block.get("symbols", {})
                     entry["guards"] = shape_env_block.get("guards", [])
                     entry["captured_dynamic"] = True
+                if masked_reason is not None:
+                    entry["masked_reason"] = masked_reason
                 self.captured.append(entry)
             except Exception as e:
                 # NEVER silently drop a region: record it so the run report
