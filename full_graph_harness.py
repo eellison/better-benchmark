@@ -1357,6 +1357,13 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.scatter.src: (0, 1),
         torch.ops.aten.scatter.value: (0, 1),
         torch.ops.aten.scatter_add.default: (0, 1),
+        torch.ops.aten.scatter.reduce: (0, 1),
+        torch.ops.aten.scatter.value_reduce: (0, 1),
+        torch.ops.aten.scatter_reduce.two: (0, 1),
+        torch.ops.aten.index_add.default: (0, 1),
+        torch.ops.aten.index_copy.default: (0, 1),
+        torch.ops.aten.index_fill.int_Scalar: (0, 1),
+        torch.ops.aten.index_fill.int_Tensor: (0, 1),
         torch.ops.aten.gather.default: (0, 1),
 
         torch.ops.aten.index_select.default: (0, 1),
@@ -1368,6 +1375,13 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.scatter.src: 2,
         torch.ops.aten.scatter.value: 2,
         torch.ops.aten.scatter_add.default: 2,
+        torch.ops.aten.scatter.reduce: 2,
+        torch.ops.aten.scatter.value_reduce: 2,
+        torch.ops.aten.scatter_reduce.two: 2,
+        torch.ops.aten.index_add.default: 2,
+        torch.ops.aten.index_copy.default: 2,
+        torch.ops.aten.index_fill.int_Scalar: 2,
+        torch.ops.aten.index_fill.int_Tensor: 2,
         torch.ops.aten.gather.default: 2,
         torch.ops.aten.index_select.default: 2,
         torch.ops.aten.embedding.default: 1,
@@ -1655,10 +1669,27 @@ def _infer_index_bounds_from_gm(
                                         _found(val.shape[0], chain)
                                         continue
 
+                        if (target == torch.ops.aten.embedding_dense_backward.default
+                                and len(user.args) > 2 and user.args[1] is n
+                                and isinstance(user.args[2], int)):
+                            _found(int(user.args[2]), chain)
+                            continue
+
+                        # The masked variants take (self, mask, indices, ...).
+                        indices_pos = (
+                            2 if target in (
+                                torch.ops.aten._unsafe_masked_index.default,
+                                torch.ops.aten._unsafe_masked_index_put_accumulate.default,
+                            ) else 1
+                        )
                         if (target in (torch.ops.aten.index.Tensor,
                                        torch.ops.aten.index_put.default,
-                                       torch.ops.aten.index_put_.default)
-                                and len(user.args) >= 2):
+                                       torch.ops.aten.index_put_.default,
+                                       torch.ops.aten._unsafe_index.Tensor,
+                                       torch.ops.aten._unsafe_index_put.default,
+                                       torch.ops.aten._unsafe_masked_index.default,
+                                       torch.ops.aten._unsafe_masked_index_put_accumulate.default)
+                                and len(user.args) > indices_pos):
                             # indices list position maps to DIM, INCLUDING
                             # None slots (index_put([None, None, i, j]):
                             # i indexes dim 2, j dim 3 — Yitu: bounding j
@@ -1666,7 +1697,7 @@ def _infer_index_bounds_from_gm(
                             # index_put_ (in-place) shares the schema; both
                             # take (self, indices_list, values, ...).
                             target_shape = _node_shape(user.args[0])
-                            indices = user.args[1]
+                            indices = user.args[indices_pos]
                             if target_shape and isinstance(indices, (list, tuple)):
                                 for dim, index_node in enumerate(indices):
                                     if index_node is n and dim < len(target_shape):
@@ -2510,7 +2541,9 @@ def write_full_graph_metadata(
     )
     source_attrs = (gm.meta or {}).get("better_benchmark_source_tensor_attrs")
     if source_attrs is not None:
-        payload["tensor_attrs"] = {name: _tensor_spec_from_value(name, value, include_exact=True)
+        # A fake ingest records a recreated attribute by its spec (constant generator), not by fake data.
+        payload["tensor_attrs"] = {name: dict(value) if isinstance(value, dict)
+                                   else _tensor_spec_from_value(name, value, include_exact=True)
                                    for name, value in source_attrs.items()}
     if source_input_specs is not None:
         payload = _reconcile_source_symbols(payload, source_input_specs, gm)
