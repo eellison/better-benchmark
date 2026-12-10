@@ -21,6 +21,7 @@ py-modules = [
     "canonicalize_repros",
     "fusion_partitioner",
     "mask_rules",
+    "jagged_inputs",
 ]
 
 [tool.pytest.ini_options]
