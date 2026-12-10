@@ -301,6 +301,19 @@ def _parse_input_shapes_from_reader(content: str):
                 and isinstance(expr_node.value, str)
                 else None
             )
+            if value is None and expr is not None:
+                # Some writers omit the value even though the expression's
+                # symbols are bound (module-level `sN = ...` or other inputs).
+                try:
+                    value = _evaluate_int_expression(expr, bindings)
+                except (SyntaxError, TypeError, ValueError):
+                    pass
+            if expr is not None and re.fullmatch(r"-?\d+", expr.strip()):
+                # A SymInt specialized to a constant (expr='992') traces as a
+                # plain int, so the captured placeholder is a scalar.
+                inputs.append({"kind": "scalar", "name": input_name(call),
+                               "value": int(expr)})
+                continue
             spec = {"kind": "symint", "name": input_name(call), "value": value}
             if expr is not None:
                 spec["symbolic_expr"] = expr
