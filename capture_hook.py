@@ -898,6 +898,51 @@ def _sym_hint(x, known: dict | None = None):
 # unchanged). A fully static capture touches none of this.
 # ---------------------------------------------------------------------------
 
+def _without_runtime_asserts(gm: fx.GraphModule) -> fx.GraphModule:
+    """A copy of ``gm`` without runtime asserts and the symbolic shape reads
+    and SymInt arithmetic only they used.
+
+    A symbolic trace adds asserts on unbacked symbols, built from
+    ``aten.sym_storage_offset`` and similar reads that Dynamo cannot trace
+    (they return a non-Tensor). A full graph replays with concrete inputs,
+    and a static re-trace has none of these nodes either. Ops that produce
+    the scalars (``.item()``, custom ops) stay: they are work, such as a
+    device-to-host sync, that the replay must time. Returns ``gm`` itself
+    when it has no runtime asserts.
+    """
+    if not any(
+        n.op == "call_function" and n.target in RUNTIME_ASSERT_OPS for n in gm.graph.nodes
+    ):
+        return gm
+    graph = copy.deepcopy(gm.graph)
+
+    def is_shape_arithmetic(node):
+        target = node.target
+        return isinstance(
+            node.meta.get("val"), (torch.SymInt, torch.SymBool, torch.SymFloat)
+        ) and (
+            target in SHAPE_METADATA_OPS
+            or not isinstance(
+                target, (torch._ops.OpOverload, torch._ops.HigherOrderOperator)
+            )
+        )
+
+    removable = [
+        n for n in graph.nodes
+        if n.op == "call_function" and n.target in RUNTIME_ASSERT_OPS
+    ]
+    while removable:
+        node = removable.pop()
+        inputs = list(node.all_input_nodes)
+        graph.erase_node(node)
+        removable.extend(
+            n for n in inputs
+            if not n.users and n.op == "call_function" and is_shape_arithmetic(n)
+            and n not in removable
+        )
+    return fx.GraphModule(gm, graph)
+
+
 def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
     """Extract a standalone sub-GraphModule for one fusible partition.
 
@@ -1354,6 +1399,13 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
             definition = shape_env_block["symbols"].get(symbol.name)
             if definition is not None:
                 definition["observed_value" if definition.get("unbacked") else "hint"] = value
+        # Unbacked symbols bound by graph inputs: the values the ingest loader recorded.
+        from full_graph_harness import input_bound_symbol_values
+
+        for symbol, value in input_bound_symbol_values(gm).items():
+            definition = shape_env_block["symbols"].get(str(symbol))
+            if definition is not None and definition.get("unbacked") and "observed_value" not in definition:
+                definition["observed_value"] = value
     shape_env_block = _scope_shape_env_block(
         shape_env_block, placeholder_info,
         shape_param_exprs)
@@ -2890,7 +2942,7 @@ if __name__ == "__main__":
         full_code = (gm.meta or {}).get("better_benchmark_source_code")
         if full_code is None:
             full_code = _print_readable(
-                gm,
+                _without_runtime_asserts(gm),
                 self.strip_source_locations,
                 include_stride=True,
                 include_device=True,
