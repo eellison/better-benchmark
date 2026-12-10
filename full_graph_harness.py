@@ -29,6 +29,18 @@ NUMERICS_TOLERANCE = 1e-2
 _MAX_NUMERICS_DETAILS = 8
 
 
+class UserTritonKernelReplayError(RuntimeError):
+    """A saved full graph calls user-defined Triton kernels it cannot resolve."""
+
+
+def full_graph_calls_user_triton(definition: "FullGraphDefinition") -> bool:
+    from replay_dependencies import full_graph_calls_user_triton as _calls
+
+    return _calls(
+        definition.graph_cls, (definition.metadata or {}).get("sidecar") or {}
+    )
+
+
 class FullGraphNumericsError(RuntimeError):
     """Raised when compiled outputs do not match eager outputs."""
 
@@ -77,6 +89,7 @@ def _float64_inputs(inputs: Any, dtype: Any = None) -> Any:
         return copies[id(value)]
 
     return tree_map(upcast, inputs)
+
 
 
 def _run_seeded(fn: Any, make_inputs: Any, seed: int, *, upcast: Any = False) -> Any:
@@ -142,6 +155,7 @@ def _offload(value: Any) -> tuple[Any, list[Any]]:
     return tree_unflatten(leaves, spec), devices
 
 
+
 def _restore(value: Any, devices: list[Any]) -> Any:
     from torch.utils._pytree import tree_flatten, tree_unflatten
 
@@ -149,7 +163,9 @@ def _restore(value: Any, devices: list[Any]) -> Any:
     return tree_unflatten([leaf if d is None else leaf.to(d) for leaf, d in zip(leaves, devices)], spec)
 
 
-def _fp64_reference(fn: Any, make_inputs: Any, seed: int, dtype: Any = None) -> tuple[Any | None, str | None]:
+def _fp64_reference(
+    fn: Any, make_inputs: Any, seed: int, dtype: Any = None, keep_float8: bool = False,
+) -> tuple[Any | None, str | None]:
     """Run a float64 (or ``dtype``) copy of ``fn`` on such copies of the narrower float inputs.
 
     Casts to narrower float dtypes inside ``fn`` also produce float64 (or
@@ -171,12 +187,28 @@ def _fp64_reference(fn: Any, make_inputs: Any, seed: int, dtype: Any = None) -> 
 
         def run(*inputs: Any) -> Any:
             # only the run: under the mode, make_inputs' randn(dtype=float32) would draw different float64 values
-            with float64_casts_mode(dtype):
+            with float64_casts_mode(dtype, keep_float8=keep_float8):
                 return fn64(*inputs)
 
         return _run_seeded(run, make_inputs, seed, upcast=dtype), None
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"[:300]
+
+
+def upcast_reference(
+    fn: Any,
+    make_inputs: Any,
+    seed: int,
+    target: Any,
+    errors: list[str] | None = None,
+) -> Any | None:
+    """The ``target``-precision reference of ``_fp64_reference`` (float inputs, parameters, casts and factory
+    dtypes narrower than ``target`` upcast), with casts to float8 keeping their quantization. Returns ``None``
+    when the run fails (unsupported dtype, OOM, ...), appending the error to ``errors``."""
+    out, error = _fp64_reference(fn, make_inputs, seed, dtype=target, keep_float8=True)
+    if error is not None and errors is not None:
+        errors.append(error)
+    return out
 
 
 def _has_low_precision_leaf(value: Any) -> bool:
@@ -880,6 +912,15 @@ _DTYPE_SHORT_NAMES = {
     "f8e5m2": "float8_e5m2",
     "f8e5m2fnuz": "float8_e5m2fnuz",
     "f8e8m0fnu": "float8_e8m0fnu",
+    # the rest of torch's dtype_abbrs (fp4, complex32, bits types)
+    "f4e2m1fnx2": "float4_e2m1fn_x2",
+    "c32": "complex32",
+    "bc32": "bcomplex32",
+    "b1x8": "bits1x8",
+    "b2x4": "bits2x4",
+    "b4x2": "bits4x2",
+    "b8x1": "bits8",
+    "b16x1": "bits16",
 }
 
 
@@ -1293,6 +1334,154 @@ def placeholder_info_from_gm(gm: Any) -> dict[str, dict]:
     return placeholder_info
 
 
+# Bound for an int64 input that any value is safe for; values over the whole
+# range keep every bit field of a hashed id uniform.
+_ANY_INDEX = 2**62
+
+
+def _masked_to_index_range(node: Any, passthrough_ops: set) -> bool:
+    """True when every use of an integer input reaches indexing only through
+    a non-negative constant mask (``bitwise_and``) that fits the indexed dim.
+
+    ``x & m`` lies in [0, m] for every int64 ``x``, negative or not, so such
+    an input (e.g. a hashed id split into bit fields that each index a table)
+    is safe for any value. Before the mask only constant shifts and offsets
+    are followed (comparisons and graph outputs are harmless uses); after it
+    only value-preserving ops, ``cat`` (paired with the ``select`` that reads
+    the value's slice back) and index consumers.
+    Any other use, or a path not fully explored, gives False.
+    """
+    import torch
+
+    aten = torch.ops.aten
+    pre_mask_ops = {
+        aten.add.Tensor,
+        aten.sub.Tensor,
+        aten.__rshift__.Scalar,
+        aten.bitwise_right_shift.Tensor_Scalar,
+    }
+    masks = {aten.bitwise_and.Scalar, aten.__and__.Scalar}
+    # A comparison yields booleans whatever the input's range.
+    comparisons = {
+        aten.eq.Scalar, aten.ne.Scalar, aten.lt.Scalar,
+        aten.le.Scalar, aten.gt.Scalar, aten.ge.Scalar,
+    }
+    value_ops = passthrough_ops - {aten.where.self, aten._to_copy.default}
+
+    def dim_size(value, dim):
+        if not isinstance(value, torch.Tensor) or not -value.dim() <= dim < value.dim():
+            return None
+        size = value.shape[dim]
+        return int(size) if isinstance(size, int) else None
+
+    def cat_slot(cat, n):
+        tensors = cat.args[0]
+        dim = cat.args[1] if len(cat.args) > 1 else cat.kwargs.get("dim", 0)
+        if not isinstance(dim, int) or sum(t is n for t in tensors) != 1:
+            return None
+        start = 0
+        for t in tensors:
+            size = dim_size(getattr(t, "meta", {}).get("val"), dim)
+            if size is None:
+                return None
+            if t is n:
+                return dim, start, start + size
+            start += size
+        return None
+
+    def index_fits(user, n, high):
+        """n (values in [0, high]) is an index operand of user that fits."""
+        if user.target == aten.embedding.default:
+            return (
+                len(user.args) > 1 and user.args[1] is n
+                and user.args[0] is not n
+                and (dim_size(user.args[0].meta.get("val"), 0) or 0) > high
+            )
+        if user.target in (aten.index.Tensor, aten._unsafe_index.Tensor):
+            indices = user.args[1] if len(user.args) > 1 else None
+            if user.args[0] is n or not isinstance(indices, (list, tuple)):
+                return False
+            # A bool/uint8 mask index spans several dims, so list positions
+            # no longer map to dims.
+            if any(
+                index is not None
+                and getattr(getattr(index, "meta", {}).get("val"), "dtype", None)
+                in (torch.bool, torch.uint8)
+                for index in indices
+            ):
+                return False
+            value = user.args[0].meta.get("val")
+            return all(
+                (dim_size(value, dim) or 0) > high
+                for dim, index in enumerate(indices)
+                if index is n
+            ) and sum(index is n for index in indices) > 0
+        return False
+
+    budget = [256]
+    indexed = [False]
+
+    def after_mask(n, high, slot=None) -> bool:
+        budget[0] -= 1
+        if budget[0] < 0:
+            return False
+        for user in n.users:
+            if user.op == "output":
+                continue
+            if user.op != "call_function":
+                return False
+            target = user.target
+            if slot is not None and target == aten.select.int and len(user.args) > 2:
+                dim, index = user.args[1], user.args[2]
+                size = dim_size(n.meta.get("val"), slot[0])
+                if not isinstance(dim, int) or not isinstance(index, int) or size is None:
+                    return False
+                value = n.meta["val"]
+                if dim % value.dim() == slot[0] % value.dim():
+                    if not slot[1] <= index % size < slot[2]:
+                        continue  # reads another input's slice
+            if target in value_ops and user.args and user.args[0] is n:
+                if not after_mask(user, high):
+                    return False
+            elif target == aten.cat.default:
+                slot_of_n = cat_slot(user, n)
+                if slot_of_n is None or not after_mask(user, high, slot_of_n):
+                    return False
+            elif index_fits(user, n, high):
+                indexed[0] = True
+            else:
+                return False
+        return True
+
+    def before_mask(n) -> bool:
+        budget[0] -= 1
+        if budget[0] < 0:
+            return False
+        for user in n.users:
+            if user.op == "output":
+                continue
+            if user.op != "call_function" or not user.args or user.args[0] is not n:
+                return False
+            if user.target in comparisons:
+                continue
+            other = user.args[1] if len(user.args) > 1 else None
+            target = user.target
+            if target in masks and type(other) is int and other >= 0:
+                if not after_mask(user, other):
+                    return False
+            elif target in pre_mask_ops and type(other) is int:
+                if not before_mask(user):
+                    return False
+            elif target in value_ops:
+                if not before_mask(user):
+                    return False
+            else:
+                return False
+        return True
+
+    return before_mask(node) and indexed[0]
+
+
 def infer_index_bounds_from_gm(
     gm: Any, placeholder_info: dict[str, dict], **kwargs
 ) -> dict[str, int]:
@@ -1325,6 +1514,13 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.scatter.src: (0, 1),
         torch.ops.aten.scatter.value: (0, 1),
         torch.ops.aten.scatter_add.default: (0, 1),
+        torch.ops.aten.scatter.reduce: (0, 1),
+        torch.ops.aten.scatter.value_reduce: (0, 1),
+        torch.ops.aten.scatter_reduce.two: (0, 1),
+        torch.ops.aten.index_add.default: (0, 1),
+        torch.ops.aten.index_copy.default: (0, 1),
+        torch.ops.aten.index_fill.int_Scalar: (0, 1),
+        torch.ops.aten.index_fill.int_Tensor: (0, 1),
         torch.ops.aten.gather.default: (0, 1),
 
         torch.ops.aten.index_select.default: (0, 1),
@@ -1336,6 +1532,13 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.scatter.src: 2,
         torch.ops.aten.scatter.value: 2,
         torch.ops.aten.scatter_add.default: 2,
+        torch.ops.aten.scatter.reduce: 2,
+        torch.ops.aten.scatter.value_reduce: 2,
+        torch.ops.aten.scatter_reduce.two: 2,
+        torch.ops.aten.index_add.default: 2,
+        torch.ops.aten.index_copy.default: 2,
+        torch.ops.aten.index_fill.int_Scalar: 2,
+        torch.ops.aten.index_fill.int_Tensor: 2,
         torch.ops.aten.gather.default: 2,
         torch.ops.aten.index_select.default: 2,
         torch.ops.aten.embedding.default: 1,
@@ -1372,6 +1575,8 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.split.Tensor,
         torch.ops.aten.split_with_sizes.default,
         operator.getitem,
+        # An index cast to another integer dtype keeps its values.
+        torch.ops.aten._to_copy.default,
     }
 
     bounds = {}
@@ -1623,10 +1828,27 @@ def _infer_index_bounds_from_gm(
                                         _found(val.shape[0], chain)
                                         continue
 
+                        if (target == torch.ops.aten.embedding_dense_backward.default
+                                and len(user.args) > 2 and user.args[1] is n
+                                and isinstance(user.args[2], int)):
+                            _found(int(user.args[2]), chain)
+                            continue
+
+                        # The masked variants take (self, mask, indices, ...).
+                        indices_pos = (
+                            2 if target in (
+                                torch.ops.aten._unsafe_masked_index.default,
+                                torch.ops.aten._unsafe_masked_index_put_accumulate.default,
+                            ) else 1
+                        )
                         if (target in (torch.ops.aten.index.Tensor,
                                        torch.ops.aten.index_put.default,
-                                       torch.ops.aten.index_put_.default)
-                                and len(user.args) >= 2):
+                                       torch.ops.aten.index_put_.default,
+                                       torch.ops.aten._unsafe_index.Tensor,
+                                       torch.ops.aten._unsafe_index_put.default,
+                                       torch.ops.aten._unsafe_masked_index.default,
+                                       torch.ops.aten._unsafe_masked_index_put_accumulate.default)
+                                and len(user.args) > indices_pos):
                             # indices list position maps to DIM, INCLUDING
                             # None slots (index_put([None, None, i, j]):
                             # i indexes dim 2, j dim 3 — Yitu: bounding j
@@ -1634,7 +1856,7 @@ def _infer_index_bounds_from_gm(
                             # index_put_ (in-place) shares the schema; both
                             # take (self, indices_list, values, ...).
                             target_shape = _node_shape(user.args[0])
-                            indices = user.args[1]
+                            indices = user.args[indices_pos]
                             if target_shape and isinstance(indices, (list, tuple)):
                                 for dim, index_node in enumerate(indices):
                                     if index_node is n and dim < len(target_shape):
@@ -1660,6 +1882,13 @@ def _infer_index_bounds_from_gm(
                                     else:
                                         _found(target_shape[0], chain)
 
+                        if (target == torch.ops.aten._to_copy.default
+                                and isinstance(user.kwargs.get("dtype"), torch.dtype)
+                                and user.kwargs["dtype"].is_floating_point
+                                and user.kwargs["dtype"].itemsize < 4):
+                            # fp16/bf16 round large ints up (4099 -> 4100 in
+                            # fp16), so a value below the bound can land on it.
+                            continue
                         if target in passthrough_ops or target in _VALUE_PRESERVING:
                             next_frontier.append((user, chain))
                         elif target in _INT_ARITH:
@@ -1696,6 +1925,9 @@ def _infer_index_bounds_from_gm(
             return min(found), (exprs[0] if len(exprs) == 1
                                 else f"Min({', '.join(exprs)})")
 
+        if dtype == "torch.int64" and _masked_to_index_range(node, passthrough_ops):
+            bounds[name] = _ANY_INDEX
+            continue
         bound, bound_expr = _find_bound(node)
         if bound_expr is not None and exprs_out is not None:
             exprs_out[name] = bound_expr
@@ -2478,7 +2710,9 @@ def write_full_graph_metadata(
     )
     source_attrs = (gm.meta or {}).get("better_benchmark_source_tensor_attrs")
     if source_attrs is not None:
-        payload["tensor_attrs"] = {name: _tensor_spec_from_value(name, value, include_exact=True)
+        # A fake ingest records a recreated attribute by its spec (constant generator), not by fake data.
+        payload["tensor_attrs"] = {name: dict(value) if isinstance(value, dict)
+                                   else _tensor_spec_from_value(name, value, include_exact=True)
                                    for name, value in source_attrs.items()}
     if source_input_specs is not None:
         payload = _reconcile_source_symbols(payload, source_input_specs, gm)
@@ -3658,9 +3892,19 @@ def _load_graph_class_from_source(
         "prims",
     }
     registered_ops = set()
+    # Operators such as aten::__rshift__ have dunder names; only these are
+    # exempt from the dunder-attribute check, only as torch.ops.<ns>.<op>, and
+    # only when that resolves to the operator (not a namespace object method).
+    dunder_operators = set()
     for op in torch._C._dispatch_get_all_op_names():
         namespace, _, operator = op.partition("::")
         if namespace in allowed_operator_namespaces:
+            packet_name = operator.split(".")[0]
+            if packet_name.startswith("__") and isinstance(
+                getattr(getattr(torch.ops, namespace), packet_name, None),
+                torch._ops.OpOverloadPacket,
+            ):
+                dunder_operators.add(f"torch.ops.{namespace}.{packet_name}")
             continue
         name = f"torch.ops.{namespace}.{operator}"
         registered_ops.add(name)
@@ -3674,7 +3918,6 @@ def _load_graph_class_from_source(
         return (
             4 <= len(parts) <= 5
             and parts[:2] == ["torch", "ops"]
-            and not (parts[2] == "higher_order" and parts[3].startswith("triton_kernel_wrapper"))
             and (parts[2] in allowed_operator_namespaces or ".".join(parts) in custom_ops)
         )
 
@@ -3733,6 +3976,8 @@ def _load_graph_class_from_source(
         ast.Yield,
         ast.YieldFrom,
     )
+    # Device types the graph's __init__ may first use (see the warm-up below).
+    device_types = {"cpu"}
     for member in graph_class.body:
         if isinstance(member, ast.Expr) and isinstance(member.value, ast.Constant):
             continue
@@ -3769,6 +4014,53 @@ def _load_graph_class_from_source(
             for parent in ast.walk(member)
             for child in ast.iter_child_nodes(parent)
         }
+        # fx_graph_runnable writes buffers whose values were not saved as
+        # self.register_buffer(name, torch.randint(...)) or torch.randn(...)
+        # (size and dtype only), with .to("<device>") for non-CPU buffers;
+        # allow exactly that form.
+        buffer_factory_nodes: set[ast.AST] = set()
+        for node in ast.walk(member):
+            if not (
+                member.name == "__init__"
+                and isinstance(node, ast.Call)
+                and ast.unparse(node.func) == "self.register_buffer"
+                and len(node.args) == 2
+            ):
+                continue
+            value = node.args[1]
+            to_device = None
+            if (
+                isinstance(value, ast.Call)
+                and isinstance(value.func, ast.Attribute)
+                and value.func.attr == "to"
+                and len(value.args) == 1
+                and not value.keywords
+                and isinstance(value.args[0], ast.Constant)
+                and isinstance(value.args[0].value, str)
+            ):
+                to_device = value
+                value = value.func.value
+            if not (
+                isinstance(value, ast.Call)
+                and ast.unparse(value.func) in {"torch.randint", "torch.randn"}
+                and "torch" not in local_names
+                and not any(isinstance(arg, ast.Starred) for arg in value.args)
+                and all(keyword.arg in {"size", "dtype"} for keyword in value.keywords)
+            ):
+                continue
+            buffer_factory_nodes.update((value, value.func))
+            if to_device is not None:
+                try:
+                    device_type = torch.device(to_device.args[0].value).type
+                except RuntimeError as e:
+                    raise ValueError(f"{path} graph buffer names an invalid device") from e
+                if device_type not in {"cpu", "cuda"}:
+                    raise ValueError(
+                        f"{path} graph buffer names unsupported device type "
+                        f"{device_type!r}"
+                    )
+                buffer_factory_nodes.update((to_device, to_device.func))
+                device_types.add(device_type)
         for node in ast.walk(member):
             if node is not member and isinstance(node, forbidden_nodes):
                 raise ValueError(
@@ -3799,11 +4091,15 @@ def _load_graph_class_from_source(
                 isinstance(node, ast.Attribute)
                 and node.attr.startswith("__")
                 and ast.unparse(node) != "super().__init__"
+                and not (
+                    ast.unparse(node) in dunder_operators
+                    and "torch" not in local_names
+                )
             ):
                 raise ValueError(
                     f"{path} graph method references unsafe attribute {node.attr!r}"
                 )
-            if isinstance(node, ast.Attribute):
+            if isinstance(node, ast.Attribute) and node not in buffer_factory_nodes:
                 attribute_name = ast.unparse(node)
                 constructor_to = member.name == "__init__" and is_constructor_to(node)
                 parts = attribute_name.split(".")
@@ -3883,7 +4179,11 @@ def _load_graph_class_from_source(
                     or torch_name
                     in {"torch.ops", "torch.sym_float", "torch.sym_not", "torch.sym_sum", qconfig_factory}
                     and not is_call_target
-                ) and not (is_operator_call or is_operator_argument):
+                ) and not (
+                    is_operator_call
+                    or is_operator_argument
+                    or outermost in buffer_factory_nodes
+                ):
                     raise ValueError(
                         f"{path} graph method references unsupported torch value "
                         f"{torch_name!r}"
@@ -3946,7 +4246,11 @@ def _load_graph_class_from_source(
                     member.name == "__init__" and call_name in module_constructors
                     or member.name == "forward" and call_name in submodule_calls
                 )
-                if call_name not in allowed_calls and not is_operator(call_parts) and not constructor_to_call and not module_call and not qconfig_call:
+                if (
+                    call_name not in allowed_calls
+                    and not is_operator(call_parts)
+                    and node not in buffer_factory_nodes
+                ) and not constructor_to_call and not module_call and not qconfig_call:
                     raise ValueError(
                         f"{path} graph method contains unsupported call {call_name!r}"
                     )
@@ -4005,6 +4309,26 @@ def _load_graph_class_from_source(
     class_module = ast.fix_missing_locations(
         ast.Module(body=[graph_class], type_ignores=[])
     )
+    # The first torch.tensor call on a device type imports modules (torch's
+    # storage types, CUDA's lazy init), which the restricted builtins below
+    # cannot do; graph __init__s may create buffers on any device they name.
+    # Only __init__ runs at load: warming up a device forward() merely names
+    # would initialize CUDA on CPU-only hosts and in parents that later fork.
+    device_types |= {
+        keyword.value.value
+        for member in graph_class.body
+        if isinstance(member, ast.FunctionDef) and member.name == "__init__"
+        for node in ast.walk(member)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "device"
+        for keyword in node.keywords
+        if keyword.arg == "type" and isinstance(keyword.value, ast.Constant)
+    }
+    for device_type in sorted(device_types):
+        try:
+            torch.tensor(0, device=device_type)
+        except (AssertionError, RuntimeError):
+            # No such device here; __init__ fails on it either way.
+            pass
     exec(compile(class_module, str(path), "exec"), exec_globals)
     return exec_globals[graph_class.name]
 
@@ -4946,7 +5270,13 @@ def load_full_graph(
     graph_path_or_definition: str | Path | FullGraphDefinition,
     *,
     default_device: str = "cuda",
+    allow_user_triton: bool = False,
 ):
+    """Instantiate a saved full graph with inputs built from its specs.
+
+    A graph that launches user-defined Triton kernels is refused unless
+    ``allow_user_triton`` is set; set it only to trace the graph in fake mode,
+    which never resolves the kernels."""
     definition = (
         graph_path_or_definition
         if isinstance(graph_path_or_definition, FullGraphDefinition)
@@ -4954,6 +5284,12 @@ def load_full_graph(
     )
     if not definition.input_specs and not definition.forward_takes_no_inputs:
         raise RuntimeError(f"{definition.path} has no parseable forward inputs")
+    if not allow_user_triton and full_graph_calls_user_triton(definition):
+        raise UserTritonKernelReplayError(
+            f"{definition.path} launches user-defined Triton kernels by "
+            "kernel_side_table index, which only the capturing process can "
+            "resolve; replaying it here would fail or run other kernels"
+        )
     instance = instantiate_full_graph(definition, default_device=default_device)
     inputs = make_inputs_from_full_graph_specs(
         definition.input_specs,
@@ -5011,6 +5347,16 @@ def prepare_full_graph_execution(
         definition = load_full_graph_definition(
             definition.path,
             symbol_bindings=initial_bindings,
+        )
+    # Same refusal as load_full_graph and the bench_parallel preflight: an
+    # unresolved user-Triton launch names a kernel_side_table index that only
+    # the capturing process can resolve. A graph whose kernels were resolved
+    # from a bundle no longer calls the HOP, so it passes.
+    if full_graph_calls_user_triton(definition):
+        raise UserTritonKernelReplayError(
+            f"{definition.path} launches user-defined Triton kernels by "
+            "kernel_side_table index, which only the capturing process can "
+            "resolve; replaying it here would fail or run other kernels"
         )
     sidecar = definition.metadata.get("sidecar") or {}
     symbols = sidecar.get("symbols") or {}
