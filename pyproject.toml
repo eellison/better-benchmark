@@ -20,6 +20,7 @@ py-modules = [
     "dynamic_benchmark",
     "canonicalize_repros",
     "fusion_partitioner",
+    "mask_rules",
 ]
 
 [tool.pytest.ini_options]
