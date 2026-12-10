@@ -1174,7 +1174,9 @@ def extract_partition_subgraph(origin_nodes: list, gm: fx.GraphModule):
                     "device": str(val.device),
                 }
                 off_raw = val.storage_offset()
-                off = _resolve_sym(off_raw) if off_raw else 0
+                # Resolve before testing: bool() of an unbacked offset (a slice
+                # starting at a scalar input) is a data-dependent guard.
+                off = _resolve_sym(off_raw)
                 if off:
                     placeholder_info[name]["storage_offset"] = off
                 # Symbolic block (design §2.1): per-slot exprs alongside the

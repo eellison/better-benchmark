@@ -71,8 +71,45 @@ def test_zero_user_mutating_op_kept():
     print("PASS zero-user mutating op kept as output")
 
 
+def test_input_offset_slice_placeholder_resolves_offset():
+    # A slice whose start is a scalar input has an unbacked storage offset;
+    # a partition taking it as an input records the offset's value without
+    # guarding on it (bool(offset) raised GuardOnDataDependentSymNode).
+    from torch.fx.experimental.dynamic_spec import IntVar, ShapesSpec
+
+    def f(start, end, x, y):
+        # The bound checks the model's graph asserts before its slice.
+        for bound in (start, end):
+            torch._check(bound >= 0)
+            torch._check(bound <= x.size(0))
+        piece = torch.ops.aten.slice.Tensor(x, 0, start, end)
+        return torch.ops.aten.sub.Tensor(y, piece), piece
+
+    gm = make_fx(
+        f,
+        tracing_mode="fake",
+        dynamic_shapes=ShapesSpec({
+            "start": IntVar("start", optimization_hint=3),
+            "end": IntVar("end", optimization_hint=7),
+        }),
+    )(3, 7, torch.randn(20), torch.randn(4))
+    # What the ingest loader records; unbacked symbols resolve from it.
+    gm.meta["better_benchmark_input_specs"] = [
+        {"kind": "symint", "value": 3},
+        {"kind": "symint", "value": 7},
+        {"kind": "tensor", "shape": [20]},
+        {"kind": "tensor", "shape": [4]},
+    ]
+    sub = next(n for n in gm.graph.nodes if n.target is torch.ops.aten.sub.Tensor)
+    _, info, *_ = extract_partition_subgraph([sub], gm)
+    piece = next(v for v in info.values() if v.get("storage_offset"))
+    assert piece["storage_offset"] == 3, info
+    print("PASS input-offset slice placeholder resolves its offset")
+
+
 if __name__ == "__main__":
     test_escaping_interior_value_is_output()
     test_purely_internal_stays_internal()
     test_zero_user_mutating_op_kept()
+    test_input_offset_slice_placeholder_resolves_offset()
     print("\nALL PARTITION-OUTPUT TESTS PASS")
