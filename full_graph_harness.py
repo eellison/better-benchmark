@@ -29,6 +29,18 @@ NUMERICS_TOLERANCE = 1e-2
 _MAX_NUMERICS_DETAILS = 8
 
 
+class UserTritonKernelReplayError(RuntimeError):
+    """A saved full graph calls user-defined Triton kernels it cannot resolve."""
+
+
+def full_graph_calls_user_triton(definition: "FullGraphDefinition") -> bool:
+    from replay_dependencies import full_graph_calls_user_triton as _calls
+
+    return _calls(
+        definition.graph_cls, (definition.metadata or {}).get("sidecar") or {}
+    )
+
+
 class FullGraphNumericsError(RuntimeError):
     """Raised when compiled outputs do not match eager outputs."""
 
@@ -77,6 +89,7 @@ def _float64_inputs(inputs: Any, dtype: Any = None) -> Any:
         return copies[id(value)]
 
     return tree_map(upcast, inputs)
+
 
 
 def _run_seeded(fn: Any, make_inputs: Any, seed: int, *, upcast: Any = False) -> Any:
@@ -142,6 +155,7 @@ def _offload(value: Any) -> tuple[Any, list[Any]]:
     return tree_unflatten(leaves, spec), devices
 
 
+
 def _restore(value: Any, devices: list[Any]) -> Any:
     from torch.utils._pytree import tree_flatten, tree_unflatten
 
@@ -149,7 +163,9 @@ def _restore(value: Any, devices: list[Any]) -> Any:
     return tree_unflatten([leaf if d is None else leaf.to(d) for leaf, d in zip(leaves, devices)], spec)
 
 
-def _fp64_reference(fn: Any, make_inputs: Any, seed: int, dtype: Any = None) -> tuple[Any | None, str | None]:
+def _fp64_reference(
+    fn: Any, make_inputs: Any, seed: int, dtype: Any = None, keep_float8: bool = False,
+) -> tuple[Any | None, str | None]:
     """Run a float64 (or ``dtype``) copy of ``fn`` on such copies of the narrower float inputs.
 
     Casts to narrower float dtypes inside ``fn`` also produce float64 (or
@@ -171,12 +187,28 @@ def _fp64_reference(fn: Any, make_inputs: Any, seed: int, dtype: Any = None) -> 
 
         def run(*inputs: Any) -> Any:
             # only the run: under the mode, make_inputs' randn(dtype=float32) would draw different float64 values
-            with float64_casts_mode(dtype):
+            with float64_casts_mode(dtype, keep_float8=keep_float8):
                 return fn64(*inputs)
 
         return _run_seeded(run, make_inputs, seed, upcast=dtype), None
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"[:300]
+
+
+def upcast_reference(
+    fn: Any,
+    make_inputs: Any,
+    seed: int,
+    target: Any,
+    errors: list[str] | None = None,
+) -> Any | None:
+    """The ``target``-precision reference of ``_fp64_reference`` (float inputs, parameters, casts and factory
+    dtypes narrower than ``target`` upcast), with casts to float8 keeping their quantization. Returns ``None``
+    when the run fails (unsupported dtype, OOM, ...), appending the error to ``errors``."""
+    out, error = _fp64_reference(fn, make_inputs, seed, dtype=target, keep_float8=True)
+    if error is not None and errors is not None:
+        errors.append(error)
+    return out
 
 
 def _has_low_precision_leaf(value: Any) -> bool:
@@ -1325,6 +1357,13 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.scatter.src: (0, 1),
         torch.ops.aten.scatter.value: (0, 1),
         torch.ops.aten.scatter_add.default: (0, 1),
+        torch.ops.aten.scatter.reduce: (0, 1),
+        torch.ops.aten.scatter.value_reduce: (0, 1),
+        torch.ops.aten.scatter_reduce.two: (0, 1),
+        torch.ops.aten.index_add.default: (0, 1),
+        torch.ops.aten.index_copy.default: (0, 1),
+        torch.ops.aten.index_fill.int_Scalar: (0, 1),
+        torch.ops.aten.index_fill.int_Tensor: (0, 1),
         torch.ops.aten.gather.default: (0, 1),
 
         torch.ops.aten.index_select.default: (0, 1),
@@ -1336,6 +1375,13 @@ def _infer_index_bounds_from_gm(
         torch.ops.aten.scatter.src: 2,
         torch.ops.aten.scatter.value: 2,
         torch.ops.aten.scatter_add.default: 2,
+        torch.ops.aten.scatter.reduce: 2,
+        torch.ops.aten.scatter.value_reduce: 2,
+        torch.ops.aten.scatter_reduce.two: 2,
+        torch.ops.aten.index_add.default: 2,
+        torch.ops.aten.index_copy.default: 2,
+        torch.ops.aten.index_fill.int_Scalar: 2,
+        torch.ops.aten.index_fill.int_Tensor: 2,
         torch.ops.aten.gather.default: 2,
         torch.ops.aten.index_select.default: 2,
         torch.ops.aten.embedding.default: 1,
@@ -1623,10 +1669,27 @@ def _infer_index_bounds_from_gm(
                                         _found(val.shape[0], chain)
                                         continue
 
+                        if (target == torch.ops.aten.embedding_dense_backward.default
+                                and len(user.args) > 2 and user.args[1] is n
+                                and isinstance(user.args[2], int)):
+                            _found(int(user.args[2]), chain)
+                            continue
+
+                        # The masked variants take (self, mask, indices, ...).
+                        indices_pos = (
+                            2 if target in (
+                                torch.ops.aten._unsafe_masked_index.default,
+                                torch.ops.aten._unsafe_masked_index_put_accumulate.default,
+                            ) else 1
+                        )
                         if (target in (torch.ops.aten.index.Tensor,
                                        torch.ops.aten.index_put.default,
-                                       torch.ops.aten.index_put_.default)
-                                and len(user.args) >= 2):
+                                       torch.ops.aten.index_put_.default,
+                                       torch.ops.aten._unsafe_index.Tensor,
+                                       torch.ops.aten._unsafe_index_put.default,
+                                       torch.ops.aten._unsafe_masked_index.default,
+                                       torch.ops.aten._unsafe_masked_index_put_accumulate.default)
+                                and len(user.args) > indices_pos):
                             # indices list position maps to DIM, INCLUDING
                             # None slots (index_put([None, None, i, j]):
                             # i indexes dim 2, j dim 3 — Yitu: bounding j
@@ -1634,7 +1697,7 @@ def _infer_index_bounds_from_gm(
                             # index_put_ (in-place) shares the schema; both
                             # take (self, indices_list, values, ...).
                             target_shape = _node_shape(user.args[0])
-                            indices = user.args[1]
+                            indices = user.args[indices_pos]
                             if target_shape and isinstance(indices, (list, tuple)):
                                 for dim, index_node in enumerate(indices):
                                     if index_node is n and dim < len(target_shape):
@@ -2478,7 +2541,9 @@ def write_full_graph_metadata(
     )
     source_attrs = (gm.meta or {}).get("better_benchmark_source_tensor_attrs")
     if source_attrs is not None:
-        payload["tensor_attrs"] = {name: _tensor_spec_from_value(name, value, include_exact=True)
+        # A fake ingest records a recreated attribute by its spec (constant generator), not by fake data.
+        payload["tensor_attrs"] = {name: dict(value) if isinstance(value, dict)
+                                   else _tensor_spec_from_value(name, value, include_exact=True)
                                    for name, value in source_attrs.items()}
     if source_input_specs is not None:
         payload = _reconcile_source_symbols(payload, source_input_specs, gm)
@@ -3674,7 +3739,6 @@ def _load_graph_class_from_source(
         return (
             4 <= len(parts) <= 5
             and parts[:2] == ["torch", "ops"]
-            and not (parts[2] == "higher_order" and parts[3].startswith("triton_kernel_wrapper"))
             and (parts[2] in allowed_operator_namespaces or ".".join(parts) in custom_ops)
         )
 
@@ -4946,7 +5010,13 @@ def load_full_graph(
     graph_path_or_definition: str | Path | FullGraphDefinition,
     *,
     default_device: str = "cuda",
+    allow_user_triton: bool = False,
 ):
+    """Instantiate a saved full graph with inputs built from its specs.
+
+    A graph that launches user-defined Triton kernels is refused unless
+    ``allow_user_triton`` is set; set it only to trace the graph in fake mode,
+    which never resolves the kernels."""
     definition = (
         graph_path_or_definition
         if isinstance(graph_path_or_definition, FullGraphDefinition)
@@ -4954,6 +5024,12 @@ def load_full_graph(
     )
     if not definition.input_specs and not definition.forward_takes_no_inputs:
         raise RuntimeError(f"{definition.path} has no parseable forward inputs")
+    if not allow_user_triton and full_graph_calls_user_triton(definition):
+        raise UserTritonKernelReplayError(
+            f"{definition.path} launches user-defined Triton kernels by "
+            "kernel_side_table index, which only the capturing process can "
+            "resolve; replaying it here would fail or run other kernels"
+        )
     instance = instantiate_full_graph(definition, default_device=default_device)
     inputs = make_inputs_from_full_graph_specs(
         definition.input_specs,
@@ -5011,6 +5087,16 @@ def prepare_full_graph_execution(
         definition = load_full_graph_definition(
             definition.path,
             symbol_bindings=initial_bindings,
+        )
+    # Same refusal as load_full_graph and the bench_parallel preflight: an
+    # unresolved user-Triton launch names a kernel_side_table index that only
+    # the capturing process can resolve. A graph whose kernels were resolved
+    # from a bundle no longer calls the HOP, so it passes.
+    if full_graph_calls_user_triton(definition):
+        raise UserTritonKernelReplayError(
+            f"{definition.path} launches user-defined Triton kernels by "
+            "kernel_side_table index, which only the capturing process can "
+            "resolve; replaying it here would fail or run other kernels"
         )
     sidecar = definition.metadata.get("sidecar") or {}
     symbols = sidecar.get("symbols") or {}

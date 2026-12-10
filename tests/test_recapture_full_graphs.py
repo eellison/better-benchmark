@@ -2126,15 +2126,19 @@ def load_args(reader):
             self.assertEqual(gm(torch.zeros(3), 256)[0], torch.full((3,), 256.))
 
     @parametrize("operation", ["functional", "mutation"])
-    def test_restricted_loader_rejects_process_local_triton_indices(self, operation):
-        from full_graph_harness import load_graph_class_from_source
+    def test_restricted_loader_refuses_to_replay_process_local_triton_indices(self, operation):
+        # Parsing is allowed (masking, fake tracing, repartition and bundle replay need it); replaying the
+        # kernel_side_table index is refused (load_full_graph, see test_replay_dependencies).
+        from full_graph_harness import UserTritonKernelReplayError, load_full_graph
 
         source = f'''class Repro(torch.nn.Module):
-    def forward(self, x):
-        return torch.ops.higher_order.triton_kernel_wrapper_{operation}(kernel_idx=0, constant_args_idx=0, grid=[], kwargs={{"x": x}})
+    def forward(self, x: "f32[4]cpu"):
+        return (torch.ops.higher_order.triton_kernel_wrapper_{operation}(kernel_idx=0, constant_args_idx=0, grid=[], kwargs={{"x": x}}),)
 '''
-        with self.assertRaisesRegex(ValueError, "triton_kernel_wrapper"):
-            load_graph_class_from_source(source, "synthetic.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write(Path(tmp) / "full_graph_000.py", source)
+            with self.assertRaises(UserTritonKernelReplayError):
+                load_full_graph(path, default_device="cpu")
 
     def test_native_runnable_large_integer_tensor_constructor(self):
         from torch._dynamo.repro.after_aot import save_graph_repro
