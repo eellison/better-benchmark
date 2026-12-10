@@ -168,6 +168,7 @@ def _restore(value: Any, devices: list[Any]) -> Any:
 
 def _fp64_reference(
     fn: Any, make_inputs: Any, seed: int, dtype: Any = None, keep_float8: bool = False,
+    islanded: set[str] | None = None,
 ) -> tuple[Any | None, str | None]:
     """Run a float64 (or ``dtype``) copy of ``fn`` on such copies of the narrower float inputs.
 
@@ -190,7 +191,7 @@ def _fp64_reference(
 
         def run(*inputs: Any) -> Any:
             # only the run: under the mode, make_inputs' randn(dtype=float32) would draw different float64 values
-            with float64_casts_mode(dtype, keep_float8=keep_float8):
+            with float64_casts_mode(dtype, keep_float8=keep_float8, islanded=islanded):
                 return fn64(*inputs)
 
         return _run_seeded(run, make_inputs, seed, upcast=dtype), None
@@ -204,11 +205,13 @@ def upcast_reference(
     seed: int,
     target: Any,
     errors: list[str] | None = None,
+    islanded: set[str] | None = None,
 ) -> Any | None:
     """The ``target``-precision reference of ``_fp64_reference`` (float inputs, parameters, casts and factory
     dtypes narrower than ``target`` upcast), with casts to float8 keeping their quantization. Returns ``None``
-    when the run fails (unsupported dtype, OOM, ...), appending the error to ``errors``."""
-    out, error = _fp64_reference(fn, make_inputs, seed, dtype=target, keep_float8=True)
+    when the run fails (unsupported dtype, OOM, ...), appending the error to ``errors``. Ops run in float32 for lack
+    of a kernel at ``target`` are added to ``islanded``."""
+    out, error = _fp64_reference(fn, make_inputs, seed, dtype=target, keep_float8=True, islanded=islanded)
     if error is not None and errors is not None:
         errors.append(error)
     return out
@@ -1018,9 +1021,12 @@ def _ut_validate_numerics(
     @functools.cache
     def reference(target: Any) -> Any | None:
         retries = len(SINGLE_STAGE_RETRIES)
-        ref = upcast_reference(eager_fn, make_inputs, seed, target)
+        islanded: set[str] = set()
+        ref = upcast_reference(eager_fn, make_inputs, seed, target, islanded=islanded)
         if info is not None and len(SINGLE_STAGE_RETRIES) > retries:
             info["ref_num_stages"] = 1
+        if info is not None and islanded:
+            info.setdefault("reference_float32_islands", set()).update(islanded)
         return ref
 
     compiled = _run_seeded(compiled_fn, make_inputs, seed)
@@ -1099,6 +1105,7 @@ def _ut_run_numerics_gate(
     reference_kinds: set[str] = set()
     labels: list[str] = []
     ref_num_stages = None
+    islands: set[str] = set()
     for seed in range(seeds):
         info: dict[str, Any] = {}
         try:
@@ -1113,11 +1120,13 @@ def _ut_run_numerics_gate(
             )
         except FullGraphNumericsError as exc:
             ref_num_stages = ref_num_stages or info.get("ref_num_stages")
+            islands.update(info.get("reference_float32_islands", ()))
             records.append(exc.seed_record)
             reference_kinds.add(exc.seed_record["reference"])
             first_error = first_error or exc
             continue
         ref_num_stages = ref_num_stages or info.get("ref_num_stages")
+        islands.update(info.get("reference_float32_islands", ()))
         labels.append(info["label"])
         reference_kinds.add(reference_kind)
         if first_eager_out is None:
@@ -1173,6 +1182,10 @@ def _ut_run_numerics_gate(
             else "pass_precision" if "pass_precision" in labels else "pass"
         ),
         **({"ref_num_stages": ref_num_stages} if ref_num_stages else {}),
+        **({"reference_float32_islands": sorted(islands)} if islands else {}),
+        # A pass_precision judged against a reference that rounds at float32
+        # somewhere is a weaker verdict than one against a full float64 run.
+        **({"weak_anchor": True} if islands and "pass_precision" in labels else {}),
         "rng_detection_ok": rng_leaves is not None,
         "skipped_rng_output_leaves": skipped,
         "unjustified_skipped_output_leaves": unjustified,
