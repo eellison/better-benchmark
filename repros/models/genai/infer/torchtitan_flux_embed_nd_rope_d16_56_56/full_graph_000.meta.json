@@ -1,0 +1,51 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[2,1536,3],"f32",{"n":"arg0_1","x":{"storage_nbytes":36864}}]
+  ],
+  "outputs": [
+    [[2,1536,1,64,2,2],"f32",{"n":"output_0","x":{"storage_nbytes":3145728}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_flux_embed_nd_rope_d16_56_56",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 74,
+    "counts": {
+      "fusible_in_partition": 74,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.cat.default": 4,
+        "aten.cos.default": 6,
+        "aten.div.Tensor": 3,
+        "aten.mul.Tensor": 6,
+        "aten.neg.default": 3,
+        "aten.permute.default": 6,
+        "aten.pow.Scalar": 3,
+        "aten.reciprocal.default": 3,
+        "aten.reshape.default": 3,
+        "aten.select.int": 3,
+        "aten.sin.default": 6,
+        "aten.unsqueeze.default": 22,
+        "prims.convert_element_type.default": 3,
+        "prims.iota.default": 3
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

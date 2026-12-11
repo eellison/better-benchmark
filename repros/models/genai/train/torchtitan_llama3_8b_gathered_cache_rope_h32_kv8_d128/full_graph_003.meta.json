@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[4096,1,64],"f32",{"n":"select","st":[128,128,2],"alias":0,"x":{"storage_nbytes":2097152}}],
+    [[4096,1,64],"f32",{"n":"select_1","st":[128,128,2],"off":1,"alias":0,"x":{"storage_nbytes":2097152}}],
+    [[4096,32,128],"bf16",{"n":"tangents_1","x":{"storage_nbytes":33554432}}],
+    [[4096,8,128],"bf16",{"n":"tangents_2","x":{"storage_nbytes":8388608}}]
+  ],
+  "outputs": [
+    [[4096,32,128],"bf16",{"n":"output_2","x":{"storage_nbytes":33554432}}],
+    [[4096,8,128],"bf16",{"n":"output_3","x":{"storage_nbytes":8388608}}]
+  ],
+  "tensor_attrs": {},
+  "storage_groups": [
+    [
+      "select",
+      "select_1"
+    ]
+  ],
+  "graph": "full_graph_003.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_llama3_8b_gathered_cache_rope_h32_kv8_d128",
+    "graph": "full_graph_003.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 32,
+    "counts": {
+      "fusible_in_partition": 32,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Tensor": 4,
+        "aten.cat.default": 2,
+        "aten.mul.Tensor": 8,
+        "aten.neg.default": 2,
+        "aten.reshape.default": 4,
+        "aten.select.int": 4,
+        "aten.unsqueeze.default": 4,
+        "prims.convert_element_type.default": 4
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

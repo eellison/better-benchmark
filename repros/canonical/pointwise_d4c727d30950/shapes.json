@@ -1,0 +1,68 @@
+{
+  "points": [
+    {
+      "shape_hash": "cde15ce9",
+      "models": {
+        "genai/train/torchtitan_llama3_8b_gathered_cache_rope_h32_kv8_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "index",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "select",
+                "select_1",
+                "sub",
+                "sub_1",
+                "unbind",
+                "unbind_1",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "view",
+                "view_1",
+                "view_2",
+                "view_3",
+                "view_4",
+                "view_5"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[8192,128],"f32"],
+        [[4096],"i64",{"gen":["index",0,8192]}],
+        [[4096,32,128],"bf16"],
+        [[4096,8,128],"bf16"],
+        ["S",[4096,1,-1]],
+        ["S",[4096,1,64,2]],
+        ["S",[4096,32,64,2]],
+        ["S",[4096,32,128]],
+        ["S",[4096,8,64,2]],
+        ["S",[4096,8,128]]
+      ]
+    }
+  ]
+}

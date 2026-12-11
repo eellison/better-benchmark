@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[8192,128],"f32",{"n":"primals_1","x":{"storage_nbytes":4194304}}],
+    [[4096],"i64",{"n":"primals_2","gen":["index",0,8192],"x":{"storage_nbytes":32768,"constraint_source":"graph_inference","observed":{"min":0,"max":2047,"n_unique":2048,"numel":4096,"sorted":false,"n_runs":4096}}}],
+    [[4096,32,128],"bf16",{"n":"primals_3","x":{"storage_nbytes":33554432}}],
+    [[4096,8,128],"bf16",{"n":"primals_4","x":{"storage_nbytes":8388608}}]
+  ],
+  "outputs": [
+    [[4096,32,128],"bf16",{"n":"output_0","x":{"storage_nbytes":33554432}}],
+    [[4096,8,128],"bf16",{"n":"output_1","x":{"storage_nbytes":8388608}}],
+    [[4096,1,64],"f32",{"n":"output_2","st":[128,128,2],"x":{"storage_nbytes":2097152}}],
+    [[4096,1,64],"f32",{"n":"output_3","st":[128,128,2],"off":1,"x":{"storage_nbytes":2097152}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_002.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_llama3_8b_gathered_cache_rope_h32_kv8_d128",
+    "graph": "full_graph_002.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 37,
+    "counts": {
+      "fusible_in_partition": 37,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "_operator.getitem": 4,
+        "aten.add.Tensor": 2,
+        "aten.cat.default": 2,
+        "aten.index.Tensor": 1,
+        "aten.mul.Tensor": 8,
+        "aten.reshape.default": 6,
+        "aten.select.int": 2,
+        "aten.sub.Tensor": 2,
+        "aten.unbind.int": 2,
+        "aten.unsqueeze.default": 4,
+        "prims.convert_element_type.default": 4
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

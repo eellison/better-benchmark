@@ -1,0 +1,86 @@
+{
+  "points": [
+    {
+      "shape_hash": "d01305d6",
+      "models": {
+        "genai/train/torchtitan_llama3_8b_gathered_cache_rope_h32_kv8_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_4",
+                "add_5",
+                "cat_3",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "mul_12",
+                "mul_13",
+                "mul_14",
+                "mul_15",
+                "neg_1",
+                "select_4",
+                "select_5",
+                "unsqueeze_6",
+                "unsqueeze_7",
+                "view_8",
+                "view_9"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,32,128],"bf16"],
+        [[4096,1,64],"f32",{"st":[128,128,2],"alias":0}],
+        [[4096,1,64],"f32",{"st":[128,128,2],"off":1,"alias":0}],
+        ["S",[4096,32,64,2]],
+        ["S",[4096,32,128]]
+      ],
+      "alias_group_nbytes": [
+        2097152
+      ]
+    },
+    {
+      "shape_hash": "67b6eb84",
+      "models": {
+        "genai/train/torchtitan_llama3_8b_gathered_cache_rope_h32_kv8_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_2",
+                "add_3",
+                "cat_2",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "mul_10",
+                "mul_11",
+                "mul_8",
+                "mul_9",
+                "neg",
+                "select_2",
+                "select_3",
+                "unsqueeze_4",
+                "unsqueeze_5",
+                "view_6",
+                "view_7"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,8,128],"bf16"],
+        [[4096,1,64],"f32",{"st":[128,128,2],"alias":0}],
+        [[4096,1,64],"f32",{"st":[128,128,2],"off":1,"alias":0}],
+        ["S",[4096,8,64,2]],
+        ["S",[4096,8,128]]
+      ],
+      "alias_group_nbytes": [
+        2097152
+      ]
+    }
+  ]
+}
