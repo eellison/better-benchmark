@@ -152,6 +152,108 @@
         [[30522,512],"bf16",{"st":[1,30528]}],
         ["S",[0,0,0,6]]
       ]
+    },
+    {
+      "shape_hash": "ceb3e678",
+      "models": {
+        "genai/infer/torchtitan_qwen3_5_gdn_causal_conv1d_c4096_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "constant_pad_nd"
+              ]
+            }
+          ]
+        },
+        "genai/train/torchtitan_qwen3_5_gdn_causal_conv1d_c4096_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "constant_pad_nd"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[1,4096,8192],"bf16"],
+        ["S",[3,0]]
+      ]
+    },
+    {
+      "shape_hash": "e7ce797c",
+      "models": {
+        "genai/infer/torchtitan_qwen3_5_gdn_causal_conv1d_c4096_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "constant_pad_nd"
+              ]
+            }
+          ]
+        },
+        "genai/train/torchtitan_qwen3_5_gdn_causal_conv1d_c4096_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "constant_pad_nd"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[1,4096,4096],"bf16"],
+        ["S",[3,0]]
+      ]
+    },
+    {
+      "shape_hash": "c9cdf90a",
+      "models": {
+        "genai/train/torchtitan_qwen3_5_gdn_causal_conv1d_c4096_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "constant_pad_nd_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[1,4096,8195],"bf16"],
+        ["S",[-3,0]]
+      ]
+    },
+    {
+      "shape_hash": "fc6d42c0",
+      "models": {
+        "genai/train/torchtitan_qwen3_5_gdn_causal_conv1d_c4096_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "constant_pad_nd_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[1,4096,4099],"bf16"],
+        ["S",[-3,0]]
+      ]
     }
   ]
 }
