@@ -1,0 +1,88 @@
+{
+  "points": [
+    {
+      "shape_hash": "14bb3efa",
+      "models": {
+        "genai/train/torchtitan_moe_router_topk_bwd_e128_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "div_1",
+                "div_2",
+                "div_3",
+                "expand",
+                "full_default",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "neg",
+                "scatter_add",
+                "sigmoid",
+                "sub",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,4],"bf16"],
+        [[16384,4],"f32"],
+        [[16384,4],"i64",{"gen":["index",0,128]}],
+        [[16384,128],"bf16"],
+        ["S",[16384,4]],
+        ["S",[16384,128]]
+      ]
+    },
+    {
+      "shape_hash": "d344d2a4",
+      "models": {
+        "genai/train/torchtitan_moe_router_topk_bwd_e128_k4": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "div_1",
+                "div_2",
+                "div_3",
+                "expand",
+                "full_default",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "neg",
+                "scatter_add",
+                "sigmoid",
+                "sub",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,4],"bf16"],
+        [[4096,4],"f32"],
+        [[4096,4],"i64",{"gen":["index",0,128]}],
+        [[4096,128],"bf16"],
+        ["S",[4096,4]],
+        ["S",[4096,128]]
+      ]
+    }
+  ]
+}

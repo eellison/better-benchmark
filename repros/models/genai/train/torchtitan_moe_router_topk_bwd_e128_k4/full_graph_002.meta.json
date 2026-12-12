@@ -1,0 +1,47 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[4096,128],"bf16",{"n":"primals_1","x":{"storage_nbytes":1048576}}],
+    [[4096,4],"i64",{"n":"primals_2","gen":["index",0,128],"x":{"storage_nbytes":131072,"constraint_source":"graph_inference","observed":{"min":0,"max":127,"n_unique":128,"numel":16384,"sorted":false,"n_runs":16338}}}]
+  ],
+  "outputs": [
+    [[4096,4],"bf16",{"n":"output_0","x":{"storage_nbytes":32768}}],
+    [[4096,128],"bf16",{"n":"output_1","x":{"storage_nbytes":1048576}}],
+    [[4096,4],"i64",{"n":"output_2","gen":["index",0,4096],"x":{"storage_nbytes":131072,"constraint_source":"dtype_shape_default"}}],
+    [[4096,4],"f32",{"n":"output_3","x":{"storage_nbytes":65536}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_002.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_moe_router_topk_bwd_e128_k4",
+    "graph": "full_graph_002.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 7,
+    "counts": {
+      "fusible_in_partition": 7,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Tensor": 1,
+        "aten.div.Tensor": 1,
+        "aten.gather.default": 1,
+        "aten.sigmoid.default": 1,
+        "aten.sum.dim_IntList": 1,
+        "prims.convert_element_type.default": 2
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}
