@@ -1,0 +1,78 @@
+{
+  "points": [
+    {
+      "shape_hash": "d1db8433",
+      "models": {
+        "genai/train/torchtitan_muse_glimmer_gain_center_rms_norm_d6656": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "div",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,6656],"bf16"],
+        [[6656],"bf16"],
+        [[16384,6656],"bf16"],
+        [[16384,1],"f32"]
+      ]
+    },
+    {
+      "shape_hash": "896f6323",
+      "models": {
+        "genai/train/torchtitan_muse_glimmer_gain_center_rms_norm_d6656": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "div",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,6656],"bf16"],
+        [[6656],"bf16"],
+        [[4096,6656],"bf16"],
+        [[4096,1],"f32"]
+      ]
+    }
+  ]
+}

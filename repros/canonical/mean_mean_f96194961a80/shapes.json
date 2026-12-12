@@ -1,0 +1,88 @@
+{
+  "points": [
+    {
+      "shape_hash": "04aebdfe",
+      "models": {
+        "genai/train/torchtitan_flux_strided_qk_rms_norm_h24_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "mean",
+                "mean_1",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "pow_1",
+                "pow_2",
+                "rsqrt",
+                "rsqrt_1",
+                "unbind",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2,1536,9216],"bf16"],
+        [[128],"bf16"],
+        [[128],"bf16"],
+        ["S",[2,1536,3,24,128]]
+      ]
+    },
+    {
+      "shape_hash": "7929f901",
+      "models": {
+        "genai/train/torchtitan_flux_strided_qk_rms_norm_h24_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "mean",
+                "mean_1",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "pow_1",
+                "pow_2",
+                "rsqrt",
+                "rsqrt_1",
+                "unbind",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2,1024,9216],"bf16"],
+        [[128],"bf16"],
+        [[128],"bf16"],
+        ["S",[2,1024,3,24,128]]
+      ]
+    }
+  ]
+}
