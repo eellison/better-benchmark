@@ -1,0 +1,60 @@
+{
+  "points": [
+    {
+      "shape_hash": "84ac1e43",
+      "models": {
+        "genai/train/torchtitan_swiglu_f18432": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "div",
+                "exp",
+                "getitem",
+                "getitem_1",
+                "mul",
+                "neg",
+                "unbind"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,2,18432],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "a76c7166",
+      "models": {
+        "genai/train/torchtitan_swiglu_f18432": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "div",
+                "exp",
+                "getitem",
+                "getitem_1",
+                "mul",
+                "neg",
+                "unbind"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,2,18432],"bf16"]
+      ]
+    }
+  ]
+}
