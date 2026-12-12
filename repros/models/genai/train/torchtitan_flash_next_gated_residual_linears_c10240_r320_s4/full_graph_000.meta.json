@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[2048,10240],"bf16",{"n":"primals_1","x":{"storage_nbytes":41943040}}],
+    [[320,10240],"bf16",{"n":"primals_2","x":{"storage_nbytes":6553600}}],
+    [[4,10240],"bf16",{"n":"primals_3","x":{"storage_nbytes":81920}}]
+  ],
+  "outputs": [
+    [[2048,320],"bf16",{"n":"output_0","x":{"storage_nbytes":1310720}}],
+    [[2048,4],"bf16",{"n":"output_1","x":{"storage_nbytes":16384}}],
+    [[2048,10240],"bf16",{"n":"output_2","x":{"storage_nbytes":41943040}}],
+    [[4,10240],"bf16",{"n":"output_3","x":{"storage_nbytes":81920}}],
+    [[320,10240],"bf16",{"n":"output_4","x":{"storage_nbytes":6553600}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_flash_next_gated_residual_linears_c10240_r320_s4",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 6,
+    "counts": {
+      "fusible_in_partition": 0,
+      "fusible_unpartitioned": 4,
+      "non_fusible": 2
+    },
+    "ops": {
+      "fusible_in_partition": {},
+      "fusible_unpartitioned": {
+        "aten.permute.default": 4
+      },
+      "non_fusible": {
+        "aten.mm.default": 2
+      }
+    }
+  },
+  "roundtrip": "ok"
+}

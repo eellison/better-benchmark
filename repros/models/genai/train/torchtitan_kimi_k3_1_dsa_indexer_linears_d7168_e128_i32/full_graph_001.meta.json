@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[8192,7168],"bf16",{"n":"primals_1","x":{"storage_nbytes":117440512}}],
+    [[8192,128],"bf16",{"n":"tangents_1","x":{"storage_nbytes":2097152}}],
+    [[8192,32],"bf16",{"n":"tangents_2","x":{"storage_nbytes":524288}}]
+  ],
+  "outputs": [
+    [[128,7168],"bf16",{"n":"output_1","x":{"storage_nbytes":1835008}}],
+    [[32,7168],"bf16",{"n":"output_2","x":{"storage_nbytes":458752}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_001.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_kimi_k3_1_dsa_indexer_linears_d7168_e128_i32",
+    "graph": "full_graph_001.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 4,
+    "counts": {
+      "fusible_in_partition": 0,
+      "fusible_unpartitioned": 2,
+      "non_fusible": 2
+    },
+    "ops": {
+      "fusible_in_partition": {},
+      "fusible_unpartitioned": {
+        "aten.permute.default": 2
+      },
+      "non_fusible": {
+        "aten.mm.default": 2
+      }
+    }
+  },
+  "roundtrip": "ok"
+}

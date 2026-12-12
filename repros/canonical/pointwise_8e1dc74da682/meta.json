@@ -6,8 +6,9 @@
   "origin_ops": [
     "aten.add.Tensor"
   ],
-  "n_models": 6,
+  "n_models": 7,
   "models": [
+    "genai/train/torchtitan_flash_next_gated_residual_linears_c10240_r320_s4",
     "timm/infer/convnextv2_nano.fcmae_ft_in22k_in1k",
     "timm/infer/visformer_small",
     "timm/train/convnextv2_nano.fcmae_ft_in22k_in1k",
