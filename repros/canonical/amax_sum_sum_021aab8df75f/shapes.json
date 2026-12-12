@@ -1,0 +1,56 @@
+{
+  "points": [
+    {
+      "shape_hash": "8b993fa2",
+      "models": {
+        "genai/train/torchtitan_kimi_k3_residual_sum_bounded_n7_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "amax",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "div",
+                "exp",
+                "mul_2",
+                "mul_3",
+                "slice_1",
+                "slice_2",
+                "sub",
+                "sum_1",
+                "sum_2",
+                "unsqueeze"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,"s0 + 1"],"f32",{"st":["s0 + 1",1]}],
+        [[16384,"s0",7168],"bf16",{"st":["7168*s0",7168,1]}],
+        [[16384,7168],"bf16"]
+      ],
+      "bindings": {
+        "s0": 7
+      },
+      "captured_dynamic": true
+    }
+  ],
+  "symbols": {
+    "s0": {
+      "range": [
+        2,
+        8
+      ],
+      "hint": 7
+    }
+  },
+  "guards": [
+    "s0 <= 8"
+  ],
+  "family_identity": "2e0723d1ba26"
+}

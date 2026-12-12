@@ -1,0 +1,81 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    ["I",7,"s57",{"n":"primals_1"}],
+    [[4096,"s57",7168],"bf16",{"n":"primals_2","st":["7168*s57",7168,1],"x":{"storage_nbytes":411041792,"storage_nbytes_expr":"58720256*s57"}}],
+    [[4096,"s57 + 1"],"f32",{"n":"primals_3","st":["s57 + 1",1],"x":{"storage_nbytes":131072,"storage_nbytes_expr":"16384*s57 + 16384"}}],
+    [[4096,7168],"bf16",{"n":"primals_4","x":{"storage_nbytes":58720256}}]
+  ],
+  "outputs": [
+    [[4096,7168],"bf16",{"n":"output_0","x":{"storage_nbytes":58720256}}],
+    [[4096,"s57",7168],"bf16",{"n":"output_1","st":["7168*s57",7168,1],"x":{"storage_nbytes":411041792,"storage_nbytes_expr":"58720256*s57"}}],
+    [[4096,"s57 + 1"],"f32",{"n":"output_2","st":["s57 + 1",1],"x":{"storage_nbytes":131072,"storage_nbytes_expr":"16384*s57 + 16384"}}],
+    [[4096,7168],"bf16",{"n":"output_3","x":{"storage_nbytes":58720256}}],
+    [[4096,1],"f32",{"n":"output_4","x":{"storage_nbytes":16384}}],
+    [[4096,1],"f32",{"n":"output_5","x":{"storage_nbytes":16384}}],
+    ["I",7,"s57",{"n":"output_6"}]
+  ],
+  "tensor_attrs": {},
+  "symbols": {
+    "s57": {
+      "range": [
+        2,
+        8
+      ],
+      "hint": 7
+    },
+    "s69": {
+      "range": [
+        3,
+        9
+      ],
+      "hint": 8
+    }
+  },
+  "guards": [
+    "s57 <= 8",
+    "Ne(s69 - 1, 1)",
+    "Eq(s69 - 1, s57)"
+  ],
+  "captured_dynamic": true,
+  "graph": "full_graph_002.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_kimi_k3_residual_sum_bounded_n7_d7168",
+    "graph": "full_graph_002.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 17,
+    "counts": {
+      "fusible_in_partition": 15,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 2
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Tensor": 1,
+        "aten.amax.default": 1,
+        "aten.div.Tensor": 1,
+        "aten.exp.default": 1,
+        "aten.mul.Tensor": 2,
+        "aten.slice.Tensor": 2,
+        "aten.sub.Tensor": 1,
+        "aten.sum.dim_IntList": 2,
+        "aten.unsqueeze.default": 1,
+        "prims.convert_element_type.default": 3
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {
+        "_operator.le": 1,
+        "aten._assert_scalar.default": 1
+      }
+    }
+  },
+  "roundtrip": "ok"
+}
