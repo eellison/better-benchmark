@@ -1,0 +1,112 @@
+{
+  "points": [
+    {
+      "shape_hash": "9b4c2aba",
+      "models": {
+        "genai/train/torchtitan_rmsnorm_wide_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "div",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[262144,7168],"bf16"],
+        [[7168],"bf16"],
+        [[262144,7168],"bf16"],
+        [[262144,1],"f32"]
+      ]
+    },
+    {
+      "shape_hash": "e2de9718",
+      "models": {
+        "genai/train/torchtitan_rmsnorm_wide_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "div",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[65536,7168],"bf16"],
+        [[7168],"bf16"],
+        [[65536,7168],"bf16"],
+        [[65536,1],"f32"]
+      ]
+    },
+    {
+      "shape_hash": "6aea2721",
+      "models": {
+        "genai/train/torchtitan_rmsnorm_wide_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_005.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "div",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,7168],"bf16"],
+        [[7168],"bf16"],
+        [[16384,7168],"bf16"],
+        [[16384,1],"f32"]
+      ]
+    }
+  ]
+}
