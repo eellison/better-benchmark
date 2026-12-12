@@ -1,0 +1,72 @@
+{
+  "points": [
+    {
+      "shape_hash": "216905de",
+      "models": {
+        "genai/train/torchtitan_qwen3_5_gated_rms_norm_h16_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "div",
+                "exp",
+                "mean",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "neg",
+                "pow_1",
+                "rsqrt"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,16,128],"bf16"],
+        [[128],"f32"],
+        [[16384,16,128],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "866e6c49",
+      "models": {
+        "genai/train/torchtitan_qwen3_5_gated_rms_norm_h16_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "div",
+                "exp",
+                "mean",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "neg",
+                "pow_1",
+                "rsqrt"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,16,128],"bf16"],
+        [[128],"f32"],
+        [[4096,16,128],"bf16"]
+      ]
+    }
+  ]
+}

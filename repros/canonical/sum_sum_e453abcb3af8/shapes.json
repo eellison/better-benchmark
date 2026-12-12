@@ -1,0 +1,102 @@
+{
+  "points": [
+    {
+      "shape_hash": "cb63a1ce",
+      "models": {
+        "genai/train/torchtitan_flash_next_input_dtype_gated_rms_norm_h48_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "div",
+                "mul",
+                "mul_1",
+                "mul_10",
+                "mul_11",
+                "mul_12",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "sigmoid",
+                "sub",
+                "sub_1",
+                "sum_1",
+                "sum_2",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,48,128],"bf16"],
+        [[16384,48,128],"bf16"],
+        [[16384,48,1],"f32"],
+        [[128],"bf16"],
+        [[16384,48,128],"bf16"],
+        ["S",[128]]
+      ]
+    },
+    {
+      "shape_hash": "3defcf0d",
+      "models": {
+        "genai/train/torchtitan_flash_next_input_dtype_gated_rms_norm_h48_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "div",
+                "mul",
+                "mul_1",
+                "mul_10",
+                "mul_11",
+                "mul_12",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "sigmoid",
+                "sub",
+                "sub_1",
+                "sum_1",
+                "sum_2",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,48,128],"bf16"],
+        [[4096,48,128],"bf16"],
+        [[4096,48,1],"f32"],
+        [[128],"bf16"],
+        [[4096,48,128],"bf16"],
+        ["S",[128]]
+      ]
+    }
+  ]
+}

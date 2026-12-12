@@ -1,0 +1,100 @@
+{
+  "points": [
+    {
+      "shape_hash": "3b540ecf",
+      "models": {
+        "genai/infer/torchtitan_flash_next_input_dtype_gated_rms_norm_h48_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "mean",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "pow_1",
+                "rsqrt",
+                "sigmoid"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,48,128],"bf16"],
+        [[128],"bf16"],
+        [[16384,48,128],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "03c01310",
+      "models": {
+        "genai/infer/torchtitan_flash_next_input_dtype_gated_rms_norm_h48_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "mean",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "pow_1",
+                "rsqrt",
+                "sigmoid"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2048,48,128],"bf16"],
+        [[128],"bf16"],
+        [[2048,48,128],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "78f6aaa6",
+      "models": {
+        "genai/infer/torchtitan_flash_next_input_dtype_gated_rms_norm_h48_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "mean",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "pow_1",
+                "rsqrt",
+                "sigmoid"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64,48,128],"bf16"],
+        [[128],"bf16"],
+        [[64,48,128],"bf16"]
+      ]
+    }
+  ]
+}

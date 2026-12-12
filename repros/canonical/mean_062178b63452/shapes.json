@@ -1,0 +1,60 @@
+{
+  "points": [
+    {
+      "shape_hash": "9214ce2b",
+      "models": {
+        "genai/train/torchtitan_muse_spark_input_scaled_rms_norm_d8192": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "mean",
+                "mul",
+                "mul_1",
+                "pow_1",
+                "rsqrt"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[8192],"bf16"],
+        [[16384,8192],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "98a902f0",
+      "models": {
+        "genai/train/torchtitan_muse_spark_input_scaled_rms_norm_d8192": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "mean",
+                "mul",
+                "mul_1",
+                "pow_1",
+                "rsqrt"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[8192],"bf16"],
+        [[4096,8192],"bf16"]
+      ]
+    }
+  ]
+}

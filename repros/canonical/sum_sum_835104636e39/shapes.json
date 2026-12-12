@@ -1,0 +1,104 @@
+{
+  "points": [
+    {
+      "shape_hash": "53734d1c",
+      "models": {
+        "genai/train/torchtitan_qwen3_5_gated_rms_norm_h16_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_1",
+                "add_2",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "div",
+                "div_1",
+                "exp",
+                "mul",
+                "mul_1",
+                "mul_10",
+                "mul_11",
+                "mul_12",
+                "mul_13",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "neg",
+                "sigmoid",
+                "sub",
+                "sub_1",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,16,128],"bf16"],
+        [[16384,16,128],"bf16"],
+        [[16384,16,1],"f32"],
+        [[128],"f32"],
+        [[16384,16,128],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "07d8c4f2",
+      "models": {
+        "genai/train/torchtitan_qwen3_5_gated_rms_norm_h16_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_1",
+                "add_2",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "div",
+                "div_1",
+                "exp",
+                "mul",
+                "mul_1",
+                "mul_10",
+                "mul_11",
+                "mul_12",
+                "mul_13",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "neg",
+                "sigmoid",
+                "sub",
+                "sub_1",
+                "sum_1",
+                "sum_2"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,16,128],"bf16"],
+        [[4096,16,128],"bf16"],
+        [[4096,16,1],"f32"],
+        [[128],"f32"],
+        [[4096,16,128],"bf16"]
+      ]
+    }
+  ]
+}

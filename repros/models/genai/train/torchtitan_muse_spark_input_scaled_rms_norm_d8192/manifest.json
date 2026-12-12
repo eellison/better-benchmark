@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_muse_spark_input_scaled_rms_norm_d8192",
+  "patterns": [
+    "062178b63452",
+    "4f0f5922b7fa"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py",
+    "full_graph_003.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json",
+    "full_graph_003.py": "full_graph_003.meta.json"
+  },
+  "mode": "train"
+}
