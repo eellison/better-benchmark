@@ -1,0 +1,50 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[128,512,2048],"f32",{"n":"arg0_1","x":{"storage_nbytes":536870912}}]
+  ],
+  "outputs": [
+    [[128,512,2048],"bf16",{"n":"output_0","x":{"storage_nbytes":268435456}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_dist_muon_newton_schulz_b128_m512_n2048",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 38,
+    "counts": {
+      "fusible_in_partition": 11,
+      "fusible_unpartitioned": 12,
+      "non_fusible": 15
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.clamp_min.default": 1,
+        "aten.div.Tensor": 1,
+        "aten.expand.default": 2,
+        "aten.permute.default": 1,
+        "aten.pow.Tensor_Scalar": 2,
+        "aten.sum.dim_IntList": 1,
+        "prims.convert_element_type.default": 3
+      },
+      "fusible_unpartitioned": {
+        "aten.expand.default": 8,
+        "aten.permute.default": 4
+      },
+      "non_fusible": {
+        "aten.baddbmm.default": 10,
+        "aten.bmm.default": 5
+      }
+    }
+  },
+  "roundtrip": "ok"
+}
