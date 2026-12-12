@@ -1,0 +1,94 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    ["I",7,"s57",{"n":"arg0_1"}],
+    [[16384,"s57",7168],"bf16",{"n":"arg1_1","st":["7168*s57",7168,1],"x":{"storage_nbytes":1644167168,"storage_nbytes_expr":"234881024*s57"}}],
+    ["I",7,"s69",{"n":"arg2_1"}],
+    [[16384,"s69"],"f32",{"n":"arg3_1","st":["s69",1],"x":{"storage_nbytes":458752,"storage_nbytes_expr":"65536*s69"}}]
+  ],
+  "outputs": [
+    [[16384,7168],"bf16",{"n":"output_0","x":{"storage_nbytes":234881024}}]
+  ],
+  "tensor_attrs": {},
+  "symbols": {
+    "s57": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 7
+    },
+    "s69": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 7
+    }
+  },
+  "guards": [
+    "-s57 + s69 + 8 >= 0",
+    "-s57 + s69 + 8 >= 1",
+    "Ne(Max(1, -s57 + s69 + 8), 1)",
+    "-s57 + s69 + 8 >= 2",
+    "-s57 + s69 + 8 >= 3",
+    "Min(2, s57 - 1) < s57",
+    "-s57 + s69 + 8 >= 4",
+    "Min(3, s57 - 1) < s57",
+    "-s57 + s69 + 8 >= 5",
+    "Min(4, s57 - 1) < s57",
+    "-s57 + s69 + 8 >= 6",
+    "Min(5, s57 - 1) < s57",
+    "-s57 + s69 + 8 >= 7",
+    "Min(6, s57 - 1) < s57",
+    "-s57 + s69 + 8 >= 8",
+    "Min(7, s57 - 1) < s57",
+    "-16384*s57 + 16384*s69 + 131072 >= 2"
+  ],
+  "captured_dynamic": true,
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_kimi_k3_softmax_weighted_sum_n7_d7168",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 55,
+    "counts": {
+      "fusible_in_partition": 46,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 9
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Tensor": 7,
+        "aten.amax.default": 1,
+        "aten.constant_pad_nd.default": 1,
+        "aten.div.Tensor": 1,
+        "aten.exp.default": 1,
+        "aten.mul.Tensor": 8,
+        "aten.select.int": 8,
+        "aten.slice.Tensor": 8,
+        "aten.sub.Tensor": 1,
+        "aten.sum.dim_IntList": 1,
+        "prims.convert_element_type.default": 9
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {
+        "_operator.sub": 2,
+        "torch.sym_min": 7
+      }
+    }
+  },
+  "roundtrip": "ok",
+  "roundtrip_spelling_notes": [
+    "missing 4a88d611b6af (ops ['aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.amax.default', 'aten.constant_pad_nd.default', 'aten.div.Tensor', 'aten.exp.default', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.sub.Tensor', 'aten.sum.dim_IntList', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default'] match a partition on the other side under a different view-op spelling)",
+    "extra 5e7a32e07716 (ops ['aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.add.Tensor', 'aten.amax.default', 'aten.constant_pad_nd.default', 'aten.div.Tensor', 'aten.exp.default', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.mul.Tensor', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.select.int', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.slice.Tensor', 'aten.sub.Tensor', 'aten.sum.dim_IntList', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default', 'prims.convert_element_type.default'] match a partition on the other side under a different view-op spelling)"
+  ]
+}
