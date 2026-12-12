@@ -1,0 +1,209 @@
+{
+  "points": [
+    {
+      "shape_hash": "79ad520f",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 7,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_669",
+                "add_729",
+                "add_730",
+                "convert_element_type_597",
+                "convert_element_type_601",
+                "expand_157",
+                "mean_55",
+                "mul_282",
+                "mul_283",
+                "mul_326",
+                "mul_327",
+                "pow_56",
+                "rsqrt_55",
+                "sigmoid_25",
+                "unsqueeze_313",
+                "unsqueeze_314",
+                "view_519",
+                "view_522",
+                "view_523",
+                "view_524",
+                "view_542"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_558",
+                "add_613",
+                "add_614",
+                "convert_element_type_489",
+                "convert_element_type_493",
+                "expand_130",
+                "mean_46",
+                "mul_239",
+                "mul_240",
+                "mul_266",
+                "mul_267",
+                "pow_47",
+                "rsqrt_46",
+                "sigmoid_21",
+                "unsqueeze_255",
+                "unsqueeze_256",
+                "view_427",
+                "view_430",
+                "view_431",
+                "view_432",
+                "view_450"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_442",
+                "add_502",
+                "add_503",
+                "convert_element_type_407",
+                "convert_element_type_411",
+                "expand_110",
+                "mean_38",
+                "mul_179",
+                "mul_180",
+                "mul_223",
+                "mul_224",
+                "pow_39",
+                "rsqrt_38",
+                "sigmoid_17",
+                "unsqueeze_216",
+                "unsqueeze_217",
+                "view_355",
+                "view_358",
+                "view_359",
+                "view_360",
+                "view_378"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_331",
+                "add_386",
+                "add_387",
+                "convert_element_type_299",
+                "convert_element_type_303",
+                "expand_83",
+                "mean_29",
+                "mul_136",
+                "mul_137",
+                "mul_163",
+                "mul_164",
+                "pow_30",
+                "rsqrt_29",
+                "sigmoid_13",
+                "unsqueeze_158",
+                "unsqueeze_159",
+                "view_263",
+                "view_266",
+                "view_267",
+                "view_268",
+                "view_286"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_216",
+                "add_276",
+                "add_277",
+                "convert_element_type_217",
+                "convert_element_type_221",
+                "expand_63",
+                "mean_21",
+                "mul_120",
+                "mul_121",
+                "mul_76",
+                "mul_77",
+                "pow_22",
+                "rsqrt_21",
+                "sigmoid_9",
+                "unsqueeze_119",
+                "unsqueeze_120",
+                "view_191",
+                "view_194",
+                "view_195",
+                "view_196",
+                "view_214"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_111",
+                "add_161",
+                "add_162",
+                "convert_element_type_109",
+                "convert_element_type_113",
+                "expand_36",
+                "mean_12",
+                "mul_42",
+                "mul_43",
+                "mul_60",
+                "mul_61",
+                "pow_13",
+                "rsqrt_12",
+                "sigmoid_5",
+                "unsqueeze_61",
+                "unsqueeze_62",
+                "view_102",
+                "view_103",
+                "view_104",
+                "view_122",
+                "view_99"
+              ]
+            },
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_56",
+                "add_57",
+                "add_6",
+                "convert_element_type_40",
+                "convert_element_type_44",
+                "expand_19",
+                "mean_5",
+                "mul_26",
+                "mul_27",
+                "mul_8",
+                "mul_9",
+                "pow_6",
+                "rsqrt_5",
+                "sigmoid_1",
+                "unsqueeze_34",
+                "unsqueeze_35",
+                "view_37",
+                "view_40",
+                "view_41",
+                "view_42",
+                "view_60"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[1,2176,4],"f32",{"st":[52224,24,1],"off":4}],
+        [[],"f32",{"off":1}],
+        [[4],"f32",{"off":4}],
+        [[2176,4096],"bf16"],
+        [[2176,4,4096],"bf16"],
+        ["S",[1,2176,4096]],
+        ["S",[1,2176,4,4096]],
+        ["S",[1,2176,-1]],
+        ["S",[2176,16384]],
+        ["S",[1,2176,4,4096]],
+        ["S",[2176,4,4096]]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "points": [
+    {
+      "shape_hash": "ff51c386",
+      "models": {
+        "hf/infer/deepseek-ai/DeepSeek-V4-Flash-Base-layers0-4-41-42-bf16-eager-grouped-mm-b1-s2176": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_157",
+                "add_158",
+                "cat_10",
+                "cat_11",
+                "clone_12",
+                "clone_13",
+                "convert_element_type_92",
+                "convert_element_type_93",
+                "convert_element_type_94",
+                "convert_element_type_95",
+                "convert_element_type_96",
+                "expand_22",
+                "expand_23",
+                "expand_24",
+                "expand_25",
+                "expand_27",
+                "expand_30",
+                "mean_11",
+                "mul_53",
+                "mul_54",
+                "mul_55",
+                "mul_56",
+                "neg_7",
+                "permute_28",
+                "permute_29",
+                "pow_12",
+                "rsqrt_11",
+                "slice_21",
+                "slice_22",
+                "slice_23",
+                "slice_24",
+                "unsqueeze_47",
+                "unsqueeze_48",
+                "unsqueeze_49",
+                "unsqueeze_50",
+                "unsqueeze_51",
+                "unsqueeze_52",
+                "unsqueeze_53",
+                "unsqueeze_54",
+                "view_76",
+                "view_77",
+                "view_78",
+                "view_79",
+                "view_80",
+                "view_81",
+                "view_82",
+                "view_84",
+                "view_88"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2176,512],"bf16"],
+        [[512],"f32"],
+        [[1,2176,32],"bf16"],
+        [[1,2176,32],"bf16"],
+        ["S",[1,2176,512]],
+        ["S",[1,2176,-1,512]],
+        ["S",[1,2176,32,2]],
+        ["S",[1,2176,64]],
+        ["S",[1,1,2176,64]],
+        ["S",[1,2176,32,2]],
+        ["S",[1,2176,64]],
+        ["S",[1,1,64,2176,512]],
+        ["S",[1,64,2176,512]],
+        ["S",[1,64,512,2176]],
+        ["S",[64,512,2176]],
+        ["S",[1,1,64,2176,512]],
+        ["S",[1,64,2176,512]],
+        ["S",[1,64,2176,512]],
+        ["S",[64,2176,512]]
+      ]
+    }
+  ]
+}
