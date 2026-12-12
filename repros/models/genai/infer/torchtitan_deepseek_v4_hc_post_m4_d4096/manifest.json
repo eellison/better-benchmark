@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_deepseek_v4_hc_post_m4_d4096",
+  "patterns": [
+    "765562984c36"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json"
+  },
+  "mode": "infer"
+}

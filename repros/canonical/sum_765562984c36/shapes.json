@@ -1,0 +1,143 @@
+{
+  "points": [
+    {
+      "shape_hash": "e74fa6a9",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v4_hc_post_m4_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "mul",
+                "mul_1",
+                "sum_1",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3"
+              ]
+            }
+          ]
+        },
+        "genai/train/torchtitan_deepseek_v4_hc_post_m4_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "mul",
+                "mul_1",
+                "sum_1",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,4],"f32"],
+        [[16384,4096],"bf16"],
+        [[16384,4,4],"f32"],
+        [[16384,4,4096],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "4f2e46bc",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v4_hc_post_m4_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "mul",
+                "mul_1",
+                "sum_1",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2048,4],"f32"],
+        [[2048,4096],"bf16"],
+        [[2048,4,4],"f32"],
+        [[2048,4,4096],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "1fddb0c4",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v4_hc_post_m4_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "mul",
+                "mul_1",
+                "sum_1",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64,4],"f32"],
+        [[64,4096],"bf16"],
+        [[64,4,4],"f32"],
+        [[64,4,4096],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "976fd3e7",
+      "models": {
+        "genai/train/torchtitan_deepseek_v4_hc_post_m4_d4096": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "mul",
+                "mul_1",
+                "sum_1",
+                "unsqueeze",
+                "unsqueeze_1",
+                "unsqueeze_2",
+                "unsqueeze_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,4],"f32"],
+        [[4096,4096],"bf16"],
+        [[4096,4,4],"f32"],
+        [[4096,4,4096],"bf16"]
+      ]
+    }
+  ]
+}
