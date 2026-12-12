@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[16384,151936],"bf16",{"n":"primals_1","x":{"storage_nbytes":4978638848}}],
+    [[16384],"i64",{"n":"primals_2","gen":["index",0,151936],"x":{"storage_nbytes":131072,"constraint_source":"graph_inference","observed":{"min":9,"max":151931,"n_unique":15525,"numel":16384,"sorted":false,"n_runs":16384}}}]
+  ],
+  "outputs": [
+    [[],"f32",{"n":"output_0","x":{"storage_nbytes":4}}],
+    [[16384,151936],"bf16",{"n":"output_1","x":{"storage_nbytes":4978638848}}],
+    [[16384],"f32",{"n":"output_2","x":{"storage_nbytes":65536}}],
+    [[16384,1],"i64",{"n":"output_3","gen":["index",0,16384],"x":{"storage_nbytes":131072,"constraint_source":"dtype_shape_default"}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_cross_entropy_and_logsumexp_v151936",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 21,
+    "counts": {
+      "fusible_in_partition": 21,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.abs.default": 1,
+        "aten.add.Tensor": 2,
+        "aten.amax.default": 1,
+        "aten.eq.Scalar": 1,
+        "aten.exp.default": 1,
+        "aten.full.default": 1,
+        "aten.gather.default": 1,
+        "aten.log.default": 1,
+        "aten.mul.Tensor": 1,
+        "aten.pow.Tensor_Scalar": 1,
+        "aten.squeeze.dim": 1,
+        "aten.squeeze.dims": 1,
+        "aten.sub.Tensor": 2,
+        "aten.sum.default": 2,
+        "aten.sum.dim_IntList": 1,
+        "aten.unsqueeze.default": 1,
+        "aten.where.self": 1,
+        "prims.convert_element_type.default": 1
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

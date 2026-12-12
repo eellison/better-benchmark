@@ -1,0 +1,78 @@
+{
+  "points": [
+    {
+      "shape_hash": "b1b1b0a4",
+      "models": {
+        "genai/train/torchtitan_logprobs_and_entropy_v151936": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "amax",
+                "convert_element_type",
+                "exp",
+                "exp_1",
+                "gather",
+                "log",
+                "mul",
+                "mul_1",
+                "neg",
+                "squeeze",
+                "sub",
+                "sub_1",
+                "sum_1",
+                "sum_2",
+                "sum_3",
+                "sum_4",
+                "unsqueeze"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,151936],"bf16"],
+        [[16384],"i64",{"gen":["index",0,151936]}]
+      ]
+    },
+    {
+      "shape_hash": "aa1508a9",
+      "models": {
+        "genai/train/torchtitan_logprobs_and_entropy_v151936": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "amax",
+                "convert_element_type",
+                "exp",
+                "exp_1",
+                "gather",
+                "log",
+                "mul",
+                "mul_1",
+                "neg",
+                "squeeze",
+                "sub",
+                "sub_1",
+                "sum_1",
+                "sum_2",
+                "sum_3",
+                "sum_4",
+                "unsqueeze"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,151936],"bf16"],
+        [[4096],"i64",{"gen":["index",0,151936]}]
+      ]
+    }
+  ]
+}
