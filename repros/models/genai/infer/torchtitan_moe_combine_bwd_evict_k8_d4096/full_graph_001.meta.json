@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[2048,4096],"bf16",{"n":"arg0_1","x":{"storage_nbytes":16777216}}],
+    [[16384],"i64",{"n":"arg1_1","gen":["index",0,2048],"x":{"storage_nbytes":131072,"constraint_source":"graph_inference","observed":{"min":0,"max":2047,"n_unique":2048,"numel":16384,"sorted":false,"n_runs":16373}}}],
+    [[16384,4096],"bf16",{"n":"arg2_1","x":{"storage_nbytes":134217728}}],
+    [[16384,1],"bf16",{"n":"arg3_1","x":{"storage_nbytes":32768}}]
+  ],
+  "outputs": [
+    [[16384],"f32",{"n":"output_0","x":{"storage_nbytes":65536}}],
+    [[16384,4096],"bf16",{"n":"output_1","x":{"storage_nbytes":134217728}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_001.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_moe_combine_bwd_evict_k8_d4096",
+    "graph": "full_graph_001.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 6,
+    "counts": {
+      "fusible_in_partition": 6,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.index.Tensor": 1,
+        "aten.mul.Tensor": 2,
+        "aten.sum.dim_IntList": 1,
+        "prims.convert_element_type.default": 2
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}
