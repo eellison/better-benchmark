@@ -1,0 +1,94 @@
+{
+  "points": [
+    {
+      "shape_hash": "420fae26",
+      "models": {
+        "genai/train/torchtitan_higher_precision_fp64_rms_norm_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "div",
+                "expand",
+                "mul",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "mul_9",
+                "pow_2",
+                "pow_3",
+                "sum_1",
+                "sum_2",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,7168],"bf16"],
+        [[16384,7168],"bf16"],
+        [[16384,1],"f64"],
+        [[7168],"bf16"],
+        ["S",[7168]],
+        ["S",[16384,7168]]
+      ]
+    },
+    {
+      "shape_hash": "a4ac04da",
+      "models": {
+        "genai/train/torchtitan_higher_precision_fp64_rms_norm_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "div",
+                "expand",
+                "mul",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "mul_8",
+                "mul_9",
+                "pow_2",
+                "pow_3",
+                "sum_1",
+                "sum_2",
+                "view"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,7168],"bf16"],
+        [[4096,7168],"bf16"],
+        [[4096,1],"f64"],
+        [[7168],"bf16"],
+        ["S",[7168]],
+        ["S",[4096,7168]]
+      ]
+    }
+  ]
+}

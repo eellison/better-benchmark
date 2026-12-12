@@ -1,0 +1,60 @@
+{
+  "points": [
+    {
+      "shape_hash": "620eccdf",
+      "models": {
+        "genai/train/torchtitan_higher_precision_fp64_rms_norm_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "mean",
+                "mul",
+                "mul_1",
+                "pow_1",
+                "rsqrt"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,7168],"bf16"],
+        [[7168],"bf16"]
+      ]
+    },
+    {
+      "shape_hash": "1edc148f",
+      "models": {
+        "genai/train/torchtitan_higher_precision_fp64_rms_norm_d7168": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "mean",
+                "mul",
+                "mul_1",
+                "pow_1",
+                "rsqrt"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,7168],"bf16"],
+        [[7168],"bf16"]
+      ]
+    }
+  ]
+}
