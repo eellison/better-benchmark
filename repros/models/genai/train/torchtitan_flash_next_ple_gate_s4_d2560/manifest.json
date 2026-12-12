@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_flash_next_ple_gate_s4_d2560",
+  "patterns": [
+    "5f2785346360",
+    "94b7a518c35c"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py",
+    "full_graph_002.py",
+    "full_graph_003.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json",
+    "full_graph_002.py": "full_graph_002.meta.json",
+    "full_graph_003.py": "full_graph_003.meta.json"
+  },
+  "mode": "train"
+}

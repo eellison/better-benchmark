@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "source": "genai",
+  "model": "torchtitan_flash_next_ple_conv_s4_d2560_k4",
+  "patterns": [
+    "1d1a0647fd75",
+    "6bb7fae9589d"
+  ],
+  "graphs": [
+    "full_graph_000.py",
+    "full_graph_001.py"
+  ],
+  "graph_metadata": {
+    "full_graph_000.py": "full_graph_000.meta.json",
+    "full_graph_001.py": "full_graph_001.meta.json"
+  },
+  "mode": "train"
+}
