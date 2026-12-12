@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[128],"bf16",{"n":"primals_1","x":{"storage_nbytes":256}}],
+    [[16384,5120],"bf16",{"n":"primals_2","x":{"storage_nbytes":167772160}}],
+    [[128],"bf16",{"n":"primals_3","x":{"storage_nbytes":256}}],
+    [[16384,1,256],"f32",{"n":"primals_4","x":{"storage_nbytes":16777216}}]
+  ],
+  "outputs": [
+    [[16384,32,128],"bf16",{"n":"output_0","x":{"storage_nbytes":134217728}}],
+    [[16384,4,128],"bf16",{"n":"output_1","x":{"storage_nbytes":16777216}}],
+    [[16384,4,128],"bf16",{"n":"output_2","x":{"storage_nbytes":16777216}}],
+    [[128],"bf16",{"n":"output_3","x":{"storage_nbytes":256}}],
+    [[128],"bf16",{"n":"output_4","x":{"storage_nbytes":256}}],
+    [[16384,1,256],"f32",{"n":"output_5","x":{"storage_nbytes":16777216}}],
+    [[16384,32,128],"bf16",{"n":"output_6","x":{"storage_nbytes":134217728}}],
+    [[16384,4,128],"bf16",{"n":"output_7","x":{"storage_nbytes":16777216}}],
+    [[16384,32,1],"f32",{"n":"output_8","x":{"storage_nbytes":2097152}}],
+    [[16384,4,1],"f32",{"n":"output_9","x":{"storage_nbytes":262144}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "train",
+    "model": "torchtitan_qwen3_qk_norm_rope_h32_kv4_d128",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 50,
+    "counts": {
+      "fusible_in_partition": 50,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "_operator.getitem": 9,
+        "aten.add.Scalar": 2,
+        "aten.add.Tensor": 2,
+        "aten.cat.default": 2,
+        "aten.clone.default": 3,
+        "aten.mean.dim": 2,
+        "aten.mul.Tensor": 8,
+        "aten.neg.default": 2,
+        "aten.pow.Tensor_Scalar": 2,
+        "aten.reshape.default": 4,
+        "aten.rsqrt.default": 2,
+        "aten.split.Tensor": 3,
+        "aten.split_with_sizes.default": 1,
+        "prims.convert_element_type.default": 8
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

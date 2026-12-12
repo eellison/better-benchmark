@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[128],"bf16",{"n":"arg0_1","x":{"storage_nbytes":256}}],
+    [[16384,5120],"bf16",{"n":"arg1_1","x":{"storage_nbytes":167772160}}],
+    [[128],"bf16",{"n":"arg2_1","x":{"storage_nbytes":256}}],
+    [[16384,1,256],"f32",{"n":"arg3_1","x":{"storage_nbytes":16777216}}]
+  ],
+  "outputs": [
+    [[16384,32,128],"bf16",{"n":"output_0","x":{"storage_nbytes":134217728}}],
+    [[16384,4,128],"bf16",{"n":"output_1","x":{"storage_nbytes":16777216}}],
+    [[16384,4,128],"bf16",{"n":"output_2","x":{"storage_nbytes":16777216}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_001.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_qwen3_qk_norm_rope_h32_kv4_d128",
+    "graph": "full_graph_001.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 52,
+    "counts": {
+      "fusible_in_partition": 52,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "_operator.getitem": 9,
+        "aten.add.Scalar": 2,
+        "aten.add.Tensor": 2,
+        "aten.cat.default": 2,
+        "aten.clone.default": 3,
+        "aten.mean.dim": 2,
+        "aten.mul.Tensor": 8,
+        "aten.neg.default": 2,
+        "aten.pow.Tensor_Scalar": 2,
+        "aten.reshape.default": 4,
+        "aten.rsqrt.default": 2,
+        "aten.split.Tensor": 3,
+        "aten.split_with_sizes.default": 1,
+        "prims.convert_element_type.default": 10
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

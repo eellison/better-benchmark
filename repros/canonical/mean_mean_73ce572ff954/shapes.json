@@ -1,0 +1,156 @@
+{
+  "points": [
+    {
+      "shape_hash": "e72e2fd6",
+      "models": {
+        "genai/train/torchtitan_qwen3_qk_norm_rope_h32_kv4_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "cat",
+                "cat_1",
+                "clone",
+                "clone_1",
+                "clone_2",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_6",
+                "convert_element_type_8",
+                "convert_element_type_9",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "getitem_4",
+                "getitem_5",
+                "getitem_6",
+                "getitem_7",
+                "getitem_8",
+                "mean",
+                "mean_1",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "neg",
+                "neg_1",
+                "pow_1",
+                "pow_2",
+                "rsqrt",
+                "rsqrt_1",
+                "split",
+                "split_1",
+                "split_2",
+                "split_with_sizes",
+                "view",
+                "view_1",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,5120],"bf16"],
+        [[128],"bf16"],
+        [[128],"bf16"],
+        [[16384,1,256],"f32"],
+        ["S",[16384,4,10,128]],
+        ["S",[8,1,1]],
+        ["S",[16384,32,128]],
+        ["S",[16384,4,128]],
+        ["S",[16384,4,128]]
+      ]
+    },
+    {
+      "shape_hash": "f9513d2c",
+      "models": {
+        "genai/train/torchtitan_qwen3_qk_norm_rope_h32_kv4_d128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "cat",
+                "cat_1",
+                "clone",
+                "clone_1",
+                "clone_2",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_6",
+                "convert_element_type_8",
+                "convert_element_type_9",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "getitem_4",
+                "getitem_5",
+                "getitem_6",
+                "getitem_7",
+                "getitem_8",
+                "mean",
+                "mean_1",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "neg",
+                "neg_1",
+                "pow_1",
+                "pow_2",
+                "rsqrt",
+                "rsqrt_1",
+                "split",
+                "split_1",
+                "split_2",
+                "split_with_sizes",
+                "view",
+                "view_1",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,5120],"bf16"],
+        [[128],"bf16"],
+        [[128],"bf16"],
+        [[4096,1,256],"f32"],
+        ["S",[4096,4,10,128]],
+        ["S",[8,1,1]],
+        ["S",[4096,32,128]],
+        ["S",[4096,4,128]],
+        ["S",[4096,4,128]]
+      ]
+    }
+  ]
+}

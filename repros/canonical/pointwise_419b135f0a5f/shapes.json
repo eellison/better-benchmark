@@ -1,0 +1,187 @@
+{
+  "points": [
+    {
+      "shape_hash": "2792d12e",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_1",
+                "cat_2",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "getitem_4",
+                "getitem_5",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub_1",
+                "unbind_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        },
+        "genai/train/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add_1",
+                "cat_2",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "getitem_4",
+                "getitem_5",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub_1",
+                "unbind_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,64],"bf16"],
+        [[16384,1,32],"f32"],
+        [[16384,1,32],"f32"],
+        ["S",[16384,1,32,2]],
+        ["S",[16384,1,64]]
+      ]
+    },
+    {
+      "shape_hash": "b70cc675",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_1",
+                "cat_2",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "getitem_4",
+                "getitem_5",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub_1",
+                "unbind_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[2048,64],"bf16"],
+        [[2048,1,32],"f32"],
+        [[2048,1,32],"f32"],
+        ["S",[2048,1,32,2]],
+        ["S",[2048,1,64]]
+      ]
+    },
+    {
+      "shape_hash": "936d8039",
+      "models": {
+        "genai/infer/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add_1",
+                "cat_2",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "getitem_4",
+                "getitem_5",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub_1",
+                "unbind_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[64,64],"bf16"],
+        [[64,1,32],"f32"],
+        [[64,1,32],"f32"],
+        ["S",[64,1,32,2]],
+        ["S",[64,1,64]]
+      ]
+    },
+    {
+      "shape_hash": "a4e055aa",
+      "models": {
+        "genai/train/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add_1",
+                "cat_2",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "getitem_4",
+                "getitem_5",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "sub_1",
+                "unbind_1",
+                "unsqueeze_2",
+                "unsqueeze_3",
+                "unsqueeze_4",
+                "view_2",
+                "view_3"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,64],"bf16"],
+        [[4096,1,32],"f32"],
+        [[4096,1,32],"f32"],
+        ["S",[4096,1,32,2]],
+        ["S",[4096,1,64]]
+      ]
+    }
+  ]
+}

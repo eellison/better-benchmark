@@ -1,0 +1,37 @@
+{
+  "pattern_hash": "1356a00670e8",
+  "kind": "pointwise",
+  "reduction_types": [],
+  "n_ops": 25,
+  "origin_ops": [
+    "<built-in function getitem>",
+    "<built-in function getitem>",
+    "<built-in function getitem>",
+    "<built-in function getitem>",
+    "<built-in function getitem>",
+    "<built-in function getitem>",
+    "aten.add.Tensor",
+    "aten.add.Tensor",
+    "aten.cat.default",
+    "aten.cat.default",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.mul.Tensor",
+    "aten.neg.default",
+    "aten.neg.default",
+    "aten.split.Tensor",
+    "aten.split.Tensor",
+    "aten.split.Tensor",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default",
+    "prims.convert_element_type.default"
+  ],
+  "n_models": 1,
+  "models": [
+    "genai/infer/torchtitan_qwen3_cos_sin_rope_h32_kv4_d128"
+  ]
+}

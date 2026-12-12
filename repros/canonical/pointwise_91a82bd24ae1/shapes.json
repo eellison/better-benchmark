@@ -1,0 +1,82 @@
+{
+  "points": [
+    {
+      "shape_hash": "5f3cea39",
+      "models": {
+        "genai/train/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_2",
+                "add_3",
+                "cat_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "mul_10",
+                "mul_11",
+                "mul_8",
+                "mul_9",
+                "neg",
+                "select",
+                "select_1",
+                "squeeze",
+                "unsqueeze_5",
+                "unsqueeze_6",
+                "view_4",
+                "view_5"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,1,64],"bf16"],
+        [[16384,1,32],"f32"],
+        [[16384,1,32],"f32"],
+        ["S",[16384,1,32,2]],
+        ["S",[16384,1,64]]
+      ]
+    },
+    {
+      "shape_hash": "6e1cd31d",
+      "models": {
+        "genai/train/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_2",
+                "add_3",
+                "cat_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "mul_10",
+                "mul_11",
+                "mul_8",
+                "mul_9",
+                "neg",
+                "select",
+                "select_1",
+                "squeeze",
+                "unsqueeze_5",
+                "unsqueeze_6",
+                "view_4",
+                "view_5"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,1,64],"bf16"],
+        [[4096,1,32],"f32"],
+        [[4096,1,32],"f32"],
+        ["S",[4096,1,32,2]],
+        ["S",[4096,1,64]]
+      ]
+    }
+  ]
+}

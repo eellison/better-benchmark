@@ -1,0 +1,86 @@
+{
+  "points": [
+    {
+      "shape_hash": "1dee33fe",
+      "models": {
+        "genai/train/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add_4",
+                "add_5",
+                "cat_4",
+                "cat_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "mul_12",
+                "mul_13",
+                "mul_14",
+                "mul_15",
+                "neg_1",
+                "select_2",
+                "select_3",
+                "slice_1",
+                "slice_2",
+                "unsqueeze_7",
+                "unsqueeze_8",
+                "view_6",
+                "view_7"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,128,192],"bf16"],
+        [[16384,1,32],"f32"],
+        [[16384,1,32],"f32"],
+        ["S",[16384,128,32,2]],
+        ["S",[16384,128,64]]
+      ]
+    },
+    {
+      "shape_hash": "e6e6fe3d",
+      "models": {
+        "genai/train/torchtitan_deepseek_v3_mla_q_rope_h128": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_003.py",
+              "source_node_names": [
+                "add_4",
+                "add_5",
+                "cat_4",
+                "cat_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "mul_12",
+                "mul_13",
+                "mul_14",
+                "mul_15",
+                "neg_1",
+                "select_2",
+                "select_3",
+                "slice_1",
+                "slice_2",
+                "unsqueeze_7",
+                "unsqueeze_8",
+                "view_6",
+                "view_7"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,128,192],"bf16"],
+        [[4096,1,32],"f32"],
+        [[4096,1,32],"f32"],
+        ["S",[4096,128,32,2]],
+        ["S",[4096,128,64]]
+      ]
+    }
+  ]
+}
