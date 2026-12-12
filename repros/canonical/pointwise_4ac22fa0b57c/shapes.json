@@ -1,0 +1,219 @@
+{
+  "points": [
+    {
+      "shape_hash": "32b012c6",
+      "models": {
+        "genai/infer/torchtitan_qwen3_5_moe_combine_dynamic_t_k8_d2048": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "add_4",
+                "add_5",
+                "add_6",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "index",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "select",
+                "select_1",
+                "select_2",
+                "select_3",
+                "select_4",
+                "select_5",
+                "select_6",
+                "select_7",
+                "slice_12",
+                "slice_15",
+                "slice_18",
+                "slice_21",
+                "slice_24",
+                "slice_3",
+                "slice_6",
+                "slice_9"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [["s0",2048],"bf16"],
+        [["s1",8],"i64",{"gen":["index",0,524288,"s0"]}],
+        [["s1",8],"f32"]
+      ],
+      "bindings": {
+        "s1": 65536,
+        "s0": 524288
+      },
+      "captured_dynamic": true
+    },
+    {
+      "shape_hash": "c89e0597",
+      "models": {
+        "genai/infer/torchtitan_qwen3_5_moe_combine_dynamic_t_k8_d2048": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_001.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "add_4",
+                "add_5",
+                "add_6",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "index",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "select",
+                "select_1",
+                "select_2",
+                "select_3",
+                "select_4",
+                "select_5",
+                "select_6",
+                "select_7",
+                "slice_12",
+                "slice_15",
+                "slice_18",
+                "slice_21",
+                "slice_24",
+                "slice_3",
+                "slice_6",
+                "slice_9"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [["s0",2048],"bf16"],
+        [["s1",8],"i64",{"gen":["index",0,131072,"s0"]}],
+        [["s1",8],"f32"]
+      ],
+      "bindings": {
+        "s1": 16384,
+        "s0": 131072
+      },
+      "captured_dynamic": true
+    },
+    {
+      "shape_hash": "7dcff720",
+      "models": {
+        "genai/infer/torchtitan_qwen3_5_moe_combine_dynamic_t_k8_d2048": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "add_1",
+                "add_2",
+                "add_3",
+                "add_4",
+                "add_5",
+                "add_6",
+                "convert_element_type",
+                "convert_element_type_1",
+                "convert_element_type_2",
+                "convert_element_type_3",
+                "convert_element_type_4",
+                "convert_element_type_5",
+                "convert_element_type_6",
+                "convert_element_type_7",
+                "convert_element_type_8",
+                "index",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "mul_4",
+                "mul_5",
+                "mul_6",
+                "mul_7",
+                "select",
+                "select_1",
+                "select_2",
+                "select_3",
+                "select_4",
+                "select_5",
+                "select_6",
+                "select_7",
+                "slice_12",
+                "slice_15",
+                "slice_18",
+                "slice_21",
+                "slice_24",
+                "slice_3",
+                "slice_6",
+                "slice_9"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [["s0",2048],"bf16"],
+        [["s1",8],"i64",{"gen":["index",0,32768,"s0"]}],
+        [["s1",8],"f32"]
+      ],
+      "bindings": {
+        "s1": 4096,
+        "s0": 32768
+      },
+      "captured_dynamic": true
+    }
+  ],
+  "symbols": {
+    "s1": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 65536
+    },
+    "s0": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 524288
+    }
+  },
+  "family_identity": "320695dbfee0"
+}

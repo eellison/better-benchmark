@@ -1,0 +1,78 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    ["I",2048,"s32",{"n":"arg0_1"}],
+    [["s32",8],"f32",{"n":"arg1_1","x":{"storage_nbytes":65536,"storage_nbytes_expr":"32*s32"}}],
+    [["s32",7,7168],"bf16",{"n":"arg2_1","x":{"storage_nbytes":205520896,"storage_nbytes_expr":"100352*s32"}}],
+    [["s32",7168],"bf16",{"n":"arg3_1","x":{"storage_nbytes":29360128,"storage_nbytes_expr":"14336*s32"}}]
+  ],
+  "outputs": [
+    [["s32",7168],"bf16",{"n":"output_0","x":{"storage_nbytes":29360128,"storage_nbytes_expr":"14336*s32"}}]
+  ],
+  "tensor_attrs": {},
+  "symbols": {
+    "s68": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 2048
+    },
+    "s32": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 2048
+    },
+    "s9": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 2048
+    }
+  },
+  "guards": [
+    "Eq(s68, s32)",
+    "Eq(s32, s9)"
+  ],
+  "captured_dynamic": true,
+  "graph": "full_graph_001.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_kimi_k3_residual_sum_dynamic_t_n7_d7168",
+    "graph": "full_graph_001.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 15,
+    "counts": {
+      "fusible_in_partition": 15,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Tensor": 1,
+        "aten.amax.default": 1,
+        "aten.div.Tensor": 1,
+        "aten.exp.default": 1,
+        "aten.mul.Tensor": 2,
+        "aten.slice.Tensor": 2,
+        "aten.sub.Tensor": 1,
+        "aten.sum.dim_IntList": 2,
+        "aten.unsqueeze.default": 1,
+        "prims.convert_element_type.default": 3
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}

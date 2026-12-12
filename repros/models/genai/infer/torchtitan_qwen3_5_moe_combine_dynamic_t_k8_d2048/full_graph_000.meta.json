@@ -1,0 +1,77 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    ["I",65536,"s68",{"n":"arg0_1"}],
+    [["s68",8],"f32",{"n":"arg1_1","x":{"storage_nbytes":2097152,"storage_nbytes_expr":"32*s68"}}],
+    ["I",524288,"s10",{"n":"arg2_1"}],
+    [["s10",2048],"bf16",{"n":"arg3_1","x":{"storage_nbytes":2147483648,"storage_nbytes_expr":"4096*s10"}}],
+    ["I",65536,"s68",{"n":"arg4_1"}],
+    [["s68",8],"i64",{"n":"arg5_1","gen":["index",0,524288,"s10"],"x":{"storage_nbytes":4194304,"constraint_source":"graph_inference","observed":{"min":0,"max":524287,"n_unique":524288,"numel":524288,"sorted":false,"n_runs":524288}}}]
+  ],
+  "outputs": [
+    [["s68",2048],"bf16",{"n":"output_0","x":{"storage_nbytes":268435456,"storage_nbytes_expr":"4096*s68"}}]
+  ],
+  "tensor_attrs": {},
+  "symbols": {
+    "s68": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 65536
+    },
+    "s10": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 524288
+    },
+    "s95": {
+      "range": [
+        2,
+        null
+      ],
+      "hint": 65536
+    }
+  },
+  "guards": [
+    "Eq(Mod(16384*s95, 8*s68), 0)",
+    "Eq(16384*s95, 8*s68*(((2048*s95)//s68)))",
+    "Eq(s68, s95)"
+  ],
+  "captured_dynamic": true,
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_qwen3_5_moe_combine_dynamic_t_k8_d2048",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 41,
+    "counts": {
+      "fusible_in_partition": 41,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "aten.add.Tensor": 7,
+        "aten.index.Tensor": 1,
+        "aten.mul.Tensor": 8,
+        "aten.select.int": 8,
+        "aten.slice.Tensor": 8,
+        "prims.convert_element_type.default": 9
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}
