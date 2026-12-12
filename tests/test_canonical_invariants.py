@@ -101,6 +101,49 @@ def test_retrace_idempotence():
     assert pattern_hash_for_subgraph(sub3) == pat1["pattern_hash"]
 
 
+def test_bitcast_retrace_idempotence():
+    def f(a):
+        # make_fx adds one aten.alias after each aten.view.dtype on every
+        # retrace; the hash must not count them.
+        pairs = (a * 2).view(torch.int32)
+        return (pairs & ~0xFFFF).view(torch.float32) + 1
+
+    gm = _traced(f, torch.randn(4, 8, dtype=torch.bfloat16))
+    pat1 = _first_pattern(gm)
+
+    sub2, info2, sp2 = canonicalize_subgraph(
+        pat1["sub_gm"], pat1["placeholder_info"], pat1["shape_params"])
+    sub3, _info3, _ = canonicalize_subgraph(sub2, info2, sp2)
+    num_aliases = sum(n.target is torch.ops.aten.alias.default
+                      for n in sub3.graph.nodes)
+    assert num_aliases > 0, "the retrace no longer adds aliases; drop this test"
+    assert pattern_hash_for_subgraph(sub2) == pat1["pattern_hash"]
+    assert pattern_hash_for_subgraph(sub3) == pat1["pattern_hash"]
+
+
+def test_bitcast_partition_ignores_inductor_fallbacks(monkeypatch):
+    from torch._inductor import lowering
+
+    def f(a):
+        pairs = (a * 2).view(torch.int32)
+        return (pairs & ~0xFFFF).view(torch.float32) + 1
+
+    gm = _traced(f, torch.randn(4, 8, dtype=torch.bfloat16))
+    # Inductor adds aten.view.dtype to its fallbacks the first time it lowers
+    # a differing-bitwidth bitcast.
+    monkeypatch.setattr(
+        lowering, "fallbacks", {*lowering.fallbacks, torch.ops.aten.view.dtype})
+    assert len(get_fusion_partitions(gm)) == 1
+
+
+def test_bitcast_without_compute_is_no_partition():
+    def f(a, b):
+        return torch.mm(a.view(torch.float32), b)
+
+    gm = _traced(f, torch.zeros(4, 8, dtype=torch.int32), torch.randn(8, 4))
+    assert get_fusion_partitions(gm) == []
+
+
 def test_canonical_form_normalizes_reshape():
     def f(a, b):
         x = torch.reshape(a, [2, 12])
