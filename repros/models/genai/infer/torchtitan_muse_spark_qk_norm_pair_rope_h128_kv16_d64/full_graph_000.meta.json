@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "inputs": [
+    [[16384,1,32],"f32",{"n":"arg0_1","x":{"storage_nbytes":2097152}}],
+    [[16384,10240],"bf16",{"n":"arg1_1","x":{"storage_nbytes":335544320}}],
+    [[16384,1,32],"f32",{"n":"arg2_1","x":{"storage_nbytes":2097152}}]
+  ],
+  "outputs": [
+    [[16384,128,64],"bf16",{"n":"output_0","x":{"storage_nbytes":268435456}}],
+    [[16384,16,64],"bf16",{"n":"output_1","x":{"storage_nbytes":33554432}}],
+    [[16384,16,64],"bf16",{"n":"output_2","x":{"storage_nbytes":33554432}}]
+  ],
+  "tensor_attrs": {},
+  "graph": "full_graph_000.py",
+  "source": {
+    "kind": "microbenchmark",
+    "suite": "genai",
+    "mode": "infer",
+    "model": "torchtitan_muse_spark_qk_norm_pair_rope_h128_kv16_d64",
+    "graph": "full_graph_000.py"
+  },
+  "replay_dependencies": {
+    "schema_version": 1
+  },
+  "source_locations_stripped": true,
+  "node_accounting": {
+    "total_call_functions": 68,
+    "counts": {
+      "fusible_in_partition": 68,
+      "fusible_unpartitioned": 0,
+      "non_fusible": 0
+    },
+    "ops": {
+      "fusible_in_partition": {
+        "_operator.getitem": 3,
+        "aten.add.Scalar": 2,
+        "aten.add.Tensor": 2,
+        "aten.bitwise_and.Scalar": 4,
+        "aten.bitwise_left_shift.Tensor_Scalar": 4,
+        "aten.bitwise_or.Tensor": 2,
+        "aten.clone.default": 3,
+        "aten.mean.dim": 2,
+        "aten.mul.Tensor": 11,
+        "aten.pow.Tensor_Scalar": 2,
+        "aten.reshape.default": 4,
+        "aten.rsqrt.default": 2,
+        "aten.split_with_sizes.default": 1,
+        "aten.sub.Tensor": 2,
+        "aten.view.dtype": 12,
+        "prims.convert_element_type.default": 12
+      },
+      "fusible_unpartitioned": {},
+      "non_fusible": {}
+    }
+  },
+  "roundtrip": "ok"
+}
