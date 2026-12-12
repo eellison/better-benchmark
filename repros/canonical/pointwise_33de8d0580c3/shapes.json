@@ -1,0 +1,92 @@
+{
+  "points": [
+    {
+      "shape_hash": "4d49b637",
+      "models": {
+        "genai/train/torchtitan_deepseek_v4_inverse_partial_rope_h64_d512": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_000.py",
+              "source_node_names": [
+                "add",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "neg",
+                "split_with_sizes",
+                "sub",
+                "unbind",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[16384,64,512],"bf16"],
+        [[16384,1,32],"f32"],
+        [[16384,1,32],"f32"],
+        ["S",[448,64]],
+        ["S",[16384,64,32,2]],
+        ["S",[16384,64,64]]
+      ]
+    },
+    {
+      "shape_hash": "2814e84c",
+      "models": {
+        "genai/train/torchtitan_deepseek_v4_inverse_partial_rope_h64_d512": {
+          "occurrences": 1,
+          "occurrence_sources": [
+            {
+              "graph": "full_graph_002.py",
+              "source_node_names": [
+                "add",
+                "cat",
+                "cat_1",
+                "convert_element_type",
+                "convert_element_type_1",
+                "getitem",
+                "getitem_1",
+                "getitem_2",
+                "getitem_3",
+                "mul",
+                "mul_1",
+                "mul_2",
+                "mul_3",
+                "neg",
+                "split_with_sizes",
+                "sub",
+                "unbind",
+                "unsqueeze",
+                "unsqueeze_1",
+                "view",
+                "view_1"
+              ]
+            }
+          ]
+        }
+      },
+      "inputs": [
+        [[4096,64,512],"bf16"],
+        [[4096,1,32],"f32"],
+        [[4096,1,32],"f32"],
+        ["S",[448,64]],
+        ["S",[4096,64,32,2]],
+        ["S",[4096,64,64]]
+      ]
+    }
+  ]
+}
